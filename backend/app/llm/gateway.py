@@ -31,7 +31,12 @@ import threading
 import time
 from typing import Any, Callable
 
-from app.llm.config import ModelSettings, get_model_settings
+from app.llm.config import (
+    DEFAULT_MODEL,
+    OPENAI_COMPATIBLE_PROVIDERS,
+    ModelSettings,
+    get_model_settings,
+)
 from app.llm.providers.base import ModelProvider
 from app.llm.run_recorder import (
     DatabaseRunRecorder,
@@ -57,10 +62,17 @@ class ModelGateway:
         *,
         provider: ModelProvider | None = None,
         recorder: RunRecorder | None = None,
+        fallback_provider: ModelProvider | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.settings = settings or get_model_settings()
         self.provider = provider or build_provider(self.settings)
+        # Backup provider (e.g. local Ollama when the main one is Grok).
+        self.fallback_provider = fallback_provider
+        if self.fallback_provider is None and provider is None:
+            fb = self.settings.fallback_provider
+            if fb and fb != self.settings.provider:
+                self.fallback_provider = build_provider(self.settings, fb)
         if recorder is None:
             recorder = DatabaseRunRecorder() if self.settings.record_runs else NullRunRecorder()
         self.recorder = recorder
@@ -76,17 +88,13 @@ class ModelGateway:
         if not request.messages:
             raise ValueError("GenerationRequest.messages must not be empty.")
 
-        models = [self.settings.model]
-        if self.settings.fallback_model and self.settings.fallback_model != self.settings.model:
-            models.append(self.settings.fallback_model)
-
         attempts = 0
         last_error: ModelError | None = None
-        for index, model in enumerate(models):
+        for index, (provider, model) in enumerate(self._plan()):
             for retry in range(self.settings.max_retries + 1):
                 attempts += 1
                 try:
-                    result = self._call(request, model)
+                    result = self._call(request, model, provider)
                 except ModelError as exc:
                     last_error = exc
                     if not exc.retryable:
@@ -110,10 +118,30 @@ class ModelGateway:
     def health(self) -> dict[str, Any]:
         info = self.provider.health(self.settings.model)
         info["fallback_model"] = self.settings.fallback_model
+        if self.fallback_provider is not None:
+            backup = self.fallback_provider.health(self._fallback_model())
+            info["fallback"] = backup
+            # Answers still work through the backup, so report degraded, not down.
+            if info.get("status") != "ok" and backup.get("status") == "ok":
+                info["status"] = "degraded"
         return info
 
     # ------------------------------------------------------------------ #
-    def _call(self, request: GenerationRequest, model: str) -> GenerationResult:
+    def _fallback_model(self) -> str:
+        return self.settings.fallback_model or DEFAULT_MODEL
+
+    def _plan(self) -> list[tuple[ModelProvider, str]]:
+        """(provider, model) pairs to try, in order."""
+        plan = [(self.provider, self.settings.model)]
+        if self.fallback_provider is not None:
+            plan.append((self.fallback_provider, self._fallback_model()))
+        elif self.settings.fallback_model and self.settings.fallback_model != self.settings.model:
+            plan.append((self.provider, self.settings.fallback_model))
+        return plan
+
+    def _call(self, request: GenerationRequest, model: str,
+              provider: ModelProvider | None = None) -> GenerationResult:
+        provider = provider or self.provider
         params = {
             "temperature": self.settings.temperature if request.temperature is None else request.temperature,
             "max_output_tokens": request.max_output_tokens or self.settings.max_output_tokens,
@@ -123,19 +151,21 @@ class ModelGateway:
         }
         started = time.perf_counter()
         try:
-            response = self.provider.generate(request, model)
+            response = provider.generate(request, model)
         except ModelError as exc:
             duration = _ms_since(started)
-            self._record(request, model, params, duration, status="failed", error_code=exc.code)
+            self._record(request, model, params, duration, status="failed", error_code=exc.code,
+                         provider=provider)
             logger.warning(
                 "model_call failed provider=%s model=%s purpose=%s duration_ms=%s error=%s",
-                self.provider.name, model, request.purpose, duration, exc.code,
+                provider.name, model, request.purpose, duration, exc.code,
             )
             raise
         except Exception as exc:  # a provider bug must not leak details to the user
             duration = _ms_since(started)
-            self._record(request, model, params, duration, status="failed", error_code="provider_error")
-            logger.exception("model_call crashed provider=%s model=%s", self.provider.name, model)
+            self._record(request, model, params, duration, status="failed", error_code="provider_error",
+                         provider=provider)
+            logger.exception("model_call crashed provider=%s model=%s", provider.name, model)
             raise ModelResponseError("The model provider failed unexpectedly.") from exc
 
         duration = _ms_since(started)
@@ -145,15 +175,15 @@ class ModelGateway:
             **response.raw_metrics,
         }
         run_id = self._record(request, response.model, params, duration, status="succeeded",
-                              tokens=tokens, finish_reason=response.finish_reason)
+                              tokens=tokens, finish_reason=response.finish_reason, provider=provider)
         logger.info(
             "model_call ok provider=%s model=%s purpose=%s duration_ms=%s prompt_tokens=%s completion_tokens=%s",
-            self.provider.name, response.model, request.purpose, duration,
+            provider.name, response.model, request.purpose, duration,
             response.prompt_tokens, response.completion_tokens,
         )
         return GenerationResult(
             text=response.text,
-            provider=self.provider.name,
+            provider=provider.name,
             model=response.model,
             duration_ms=duration,
             prompt_tokens=response.prompt_tokens,
@@ -163,12 +193,12 @@ class ModelGateway:
         )
 
     def _record(self, request, model, params, duration, *, status, error_code=None,
-                tokens=None, finish_reason=None):
+                tokens=None, finish_reason=None, provider=None):
         token_metrics = {k: v for k, v in (tokens or {}).items() if v is not None}
         if finish_reason:
             token_metrics["finish_reason"] = finish_reason
         return self.recorder.record(RunRecord(
-            provider=self.provider.name,
+            provider=(provider or self.provider).name,
             model_name=model.split(":")[0],
             model_tag=model,
             prompt_version=request.prompt_version,
@@ -181,16 +211,23 @@ class ModelGateway:
 
 
 # --------------------------------------------------------------------------- #
-def build_provider(settings: ModelSettings) -> ModelProvider:
-    if settings.provider == "ollama":
+def build_provider(settings: ModelSettings, name: str | None = None) -> ModelProvider:
+    name = name or settings.provider
+    if name == "ollama":
         from app.llm.providers.ollama import OllamaProvider
 
         return OllamaProvider(settings)
-    if settings.provider == "fake":
+    if name == "fake":
         from app.llm.providers.fake import FakeProvider
 
         return FakeProvider()
-    raise ValueError(f"Unknown LLM_PROVIDER '{settings.provider}'. Use 'ollama' or 'fake'.")
+    if name in OPENAI_COMPATIBLE_PROVIDERS:
+        from app.llm.providers.openai_compatible import OpenAICompatibleProvider
+
+        return OpenAICompatibleProvider(settings, name=name)
+    raise ValueError(
+        f"Unknown LLM_PROVIDER '{name}'. Use 'ollama', 'grok', 'openai_compatible' or 'fake'."
+    )
 
 
 def parse_json_object(text: str) -> dict[str, Any]:

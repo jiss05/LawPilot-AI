@@ -71,7 +71,7 @@ def same_act(a: str, b: str) -> bool:
 
 def encode_url(url: str) -> str:
     parts = urlsplit(url)
-    return urlunsplit(parts._replace(path=quote(parts.path, safe="/%"), query=parts.query))
+    return urlunsplit(parts._replace(path=quote(parts.path, safe="/%,()"), query=parts.query))
 
 
 def looks_english(pdf: bytes, title: str) -> tuple[bool, str]:
@@ -93,6 +93,25 @@ def looks_english(pdf: bytes, title: str) -> tuple[bool, str]:
     if not all(w in norm(sample) for w in key):
         return False, "the first pages do not name this Act"
     return True, f"{doc.page_count} pages"
+
+
+def is_current(pdf: bytes, act: dict) -> tuple[bool, str]:
+    """
+    The PDF contains the wording of the current law listed in the manifest
+    (`must_contain`), e.g. NI Act s.138 'two years' after the 2002 amendment.
+    Old copies on court and department websites are common; this rejects them.
+    """
+    import fitz
+
+    needed = act.get("must_contain") or []
+    if not needed:
+        return True, ""
+    doc = fitz.open(stream=pdf, filetype="pdf")
+    full = " ".join(" ".join(page.get_text().split()) for page in doc).lower()
+    missing = [phrase for phrase in needed if " ".join(phrase.lower().split()) not in full]
+    if missing:
+        return False, f"outdated copy: missing current text {missing}"
+    return True, ""
 
 
 class Fetcher:
@@ -138,6 +157,9 @@ def obtain_pdf(act: dict, fetcher: Fetcher) -> tuple[bytes | None, str]:
         data = cached.read_bytes()
         ok, why = looks_english(data, act["title"])
         if ok:
+            ok, why2 = is_current(data, act)
+            why = why2 or why
+        if ok:
             return data, f"local file {cached.name} ({why})"
         print(f"      x local {cached.name}: {why}")
 
@@ -156,6 +178,9 @@ def obtain_pdf(act: dict, fetcher: Fetcher) -> tuple[bytes | None, str]:
             print(f"      x {url[:90]} (larger than 20 MB)")
             continue
         ok, why = looks_english(data, act["title"])
+        if ok:
+            ok, why2 = is_current(data, act)
+            why = why2 or why
         if not ok:
             print(f"      x {url[:90]} ({why})")
             continue

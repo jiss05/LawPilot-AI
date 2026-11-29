@@ -32,14 +32,17 @@ All backend settings are environment variables, read from `backend/.env` (copy
 | `OTP_MAX_ATTEMPTS` | `5` | Wrong codes allowed before the code is void. |
 | `OTP_RESEND_COOLDOWN_SECONDS` | `60` | |
 
-## Model (Ollama + Qwen)
+## Model (Ollama + Qwen, or Grok with Ollama as backup)
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `LLM_PROVIDER` | `ollama` | `fake` runs without a model (canned answers, for development). |
+| `LLM_PROVIDER` | `ollama` | `ollama` (local), `grok` (xAI API), `openai_compatible` (any OpenAI-style API), or `fake` (canned answers, for development). |
+| `LLM_API_KEY` | empty | Key for `grok` / `openai_compatible`. `XAI_API_KEY` also works. Secret: keep it only in your own `backend/.env`. |
+| `LLM_API_BASE_URL` | provider default | `https://api.x.ai/v1` for `grok`. Required for `openai_compatible`. |
+| `LLM_FALLBACK_PROVIDER` | empty | Backup provider when the main one is down, slow, out of credit or the key is wrong. Use `ollama` with `grok`. |
 | `LLM_OLLAMA_BASE_URL` | `http://localhost:11434` | Old name `OLLAMA_BASE_URL` also works. Docker uses `http://host.docker.internal:11434`. |
 | `LLM_MODEL` | `qwen2.5:7b-instruct` | Old name `OLLAMA_MODEL` also works. Pull it with `ollama pull`. |
-| `LLM_FALLBACK_MODEL` | empty | Used when the main model fails. |
+| `LLM_FALLBACK_MODEL` | empty | Model for the backup provider (or a second model on the main provider). With `LLM_FALLBACK_PROVIDER=ollama` it defaults to `qwen2.5:7b-instruct`. |
 | `LLM_TEMPERATURE` | `0.2` | |
 | `LLM_MAX_OUTPUT_TOKENS` | `1024` | Agents set their own limits per task. |
 | `LLM_CONTEXT_WINDOW` | `8192` | |
@@ -49,6 +52,45 @@ All backend settings are environment variables, read from `backend/.env` (copy
 | `LLM_RECORD_RUNS` | `true` | Logs each call to `model_runs` (no prompt or answer text). Feeds the monitoring dashboard. |
 
 More detail: `backend/app/llm/README.md`.
+
+### Free option: Groq (with Ollama as backup)
+
+Groq (console.groq.com) has a free tier with no credit card, limited by requests/tokens per minute and per day.
+
+```
+LLM_PROVIDER=groq
+LLM_API_KEY=<your own Groq key, starts with gsk_>
+LLM_MODEL=openai/gpt-oss-120b
+LLM_FALLBACK_PROVIDER=ollama
+LLM_FALLBACK_MODEL=qwen2.5:7b-instruct
+```
+
+Model names: Groq console → Models. When the free limit is hit (HTTP 429) the answer comes from Ollama instead.
+
+`openai/gpt-oss-120b` is a reasoning model: it spends tokens "thinking" before it answers. Add
+
+```
+LLM_REASONING_EFFORT=low
+LLM_REASONING_TOKEN_BUDGET=1024
+```
+
+otherwise short calls (the classifier allows 60 tokens) come back empty and long answers get cut off before their citations.
+
+### Using Grok (xAI) with Ollama as backup
+
+```
+LLM_PROVIDER=grok
+LLM_API_KEY=<your own xAI key>
+LLM_MODEL=grok-4.7
+LLM_FALLBACK_PROVIDER=ollama
+LLM_FALLBACK_MODEL=qwen2.5:7b-instruct
+```
+
+- Get a key at https://console.x.ai (API Keys page). Check the current model names at https://docs.x.ai/developers/models.
+- If Grok fails (no internet, wrong key, out of credit, rate limit, timeout) the same request is answered by local Ollama automatically. The monitoring page and `model_runs` show which provider answered.
+- `GET /api/v1/health/llm` reports `ok`, `degraded` (Grok down, Ollama answering) or `unavailable`.
+- Privacy: with Grok, questions and the retrieved law excerpts are sent to xAI. Do not use real client data without agreement. Embeddings and search stay local.
+- Never commit the key or paste it in chat. `.env` is git-ignored; the key is masked in logs.
 
 ## Vector store, ingestion and retrieval
 

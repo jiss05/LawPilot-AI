@@ -51,7 +51,7 @@ from app.ingestion.extraction_types import ExtractionResult
 # Stored with each chunk; bump when the rules change.
 # 1.1: table of contents removed, amendment footnotes separated, stricter
 #      section headings, tiny fragments dropped (tested on India Code PDFs).
-CHUNKER_VERSION = "1.1"
+CHUNKER_VERSION = "1.2"  # 1.2: Gazette and browser-print running headers removed
 # Chunks with fewer letters than this are leftovers such as a watermark
 # ("IndiaCode") or a lone "[Repealed.]" marker, and are dropped.
 MIN_CHUNK_LETTERS = 20

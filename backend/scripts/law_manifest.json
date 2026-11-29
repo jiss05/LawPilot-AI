@@ -45,7 +45,8 @@
    "area": "Personal data and privacy",
    "handle": "https://www.indiacode.nic.in/handle/123456789/22037",
    "pdf_urls": [
-    "https://www.indiacode.nic.in/bitstream/123456789/22037/2/a2023-22.pdf"
+    "https://www.indiacode.nic.in/bitstream/123456789/22037/2/a2023-22.pdf",
+    "https://www.trai.gov.in/sites/default/files/2024-09/DPDT_11082024.pdf"
    ]
   },
   {
@@ -79,7 +80,13 @@
    "area": "Cheques, promissory notes, cheque bounce (Section 138)",
    "handle": "https://www.indiacode.nic.in/handle/123456789/2189",
    "pdf_urls": [
-    "https://financialservices.gov.in/beta/sites/default/files/2022-10/1. Negotiable Instrument Act, 1881.pdf"
+    "https://financialservices.gov.in/beta/sites/default/files/2022-10/1. Negotiable Instrument Act, 1881.pdf",
+    "https://www.indiacode.nic.in/bitstream/123456789/2189/1/A1881-26.pdf"
+   ],
+   "note": "Must include the 2002 amendment (s.138: two years, thirty days). Do NOT use session.delhi.gov.in (pre-2002 text).",
+   "must_contain": [
+    "to two years",
+    "within thirty days"
    ]
   },
   {
@@ -89,7 +96,10 @@
    "enacted": "1908-03-21",
    "area": "Civil suits, appeals and execution",
    "handle": "https://www.indiacode.nic.in/handle/123456789/2191",
-   "pdf_urls": []
+   "pdf_urls": [
+    "https://www.indiacode.nic.in/bitstream/123456789/11087/1/the_code_of_civil_procedure%2C_1908.pdf",
+    "https://www.highcourtchd.gov.in/hclscc/subpages/pdf_files/11.pdf"
+   ]
   },
   {
    "slug": "limitation",
@@ -98,7 +108,10 @@
    "enacted": "1963-10-05",
    "area": "Time limits for suits and applications",
    "handle": "https://www.indiacode.nic.in/handle/123456789/1565",
-   "pdf_urls": []
+   "pdf_urls": [
+    "https://thc.nic.in/Central%20Governmental%20Acts/Limitation%20Act,%202019.pdf",
+    "https://www.pmc.bihar.gov.in/PTax/Documents/limitation-act-1963.pdf"
+   ]
   },
   {
    "slug": "sra",
@@ -107,7 +120,10 @@
    "enacted": "1963-12-13",
    "area": "Specific performance, injunctions, recovery of possession",
    "handle": "https://www.indiacode.nic.in/handle/123456789/1583",
-   "pdf_urls": []
+   "pdf_urls": [
+    "https://mumbaiport.gov.in/writereaddata/linkimages/4212696742.pdf",
+    "https://sclsc.gov.in/theme/front/pdf/ACTS FINAL/THE SPECIAL RELIEF ACT, 1963.pdf"
+   ]
   },
   {
    "slug": "tpa",
@@ -116,7 +132,10 @@
    "enacted": "1882-02-17",
    "area": "Sale, mortgage, lease and gift of property",
    "handle": "https://www.indiacode.nic.in/handle/123456789/2338",
-   "pdf_urls": []
+   "pdf_urls": [
+    "https://legislative.gov.in/sites/default/files/A1882-04.pdf"
+   ],
+   "note": "Must include the Transfer of Property (Amendment) Act, 2002 (new s.106). Do NOT use session.delhi.gov.in (old text)."
   },
   {
    "slug": "arbitration",
@@ -126,7 +145,9 @@
    "area": "Arbitration and conciliation",
    "handle": "https://www.indiacode.nic.in/handle/123456789/1978",
    "pdf_urls": [
-    "https://www.indiacode.nic.in/bitstream/123456789/1978/1/A199626.pdf"
+    "https://www.indiacode.nic.in/bitstream/123456789/1978/1/A199626.pdf",
+    "https://thc.nic.in/Central%20Governmental%20Acts/Arbitration%20and%20Conciliation%20Act,%201996..pdf",
+    "https://www.dghindia.gov.in/assets/downloads/l1.pdf"
    ]
   },
   {
@@ -136,7 +157,10 @@
    "enacted": "1955-05-18",
    "area": "Marriage, divorce, maintenance among Hindus",
    "handle": "https://www.indiacode.nic.in/handle/123456789/1560",
-   "pdf_urls": []
+   "pdf_urls": [
+    "https://www.highcourtchd.gov.in/hclscc/subpages/pdf_files/4.pdf",
+    "https://odishapolice.gov.in/sites/default/files/PDF/The Hindu Marriage Act 1955.pdf"
+   ]
   },
   {
    "slug": "hsa",
@@ -168,7 +192,8 @@
    "area": "Workplace sexual harassment, internal committees",
    "handle": "https://www.indiacode.nic.in/handle/123456789/2104",
    "pdf_urls": [
-    "https://ncte.gov.in/Website/PDF/A2013-14.pdf"
+    "https://ncte.gov.in/Website/PDF/A2013-14.pdf",
+    "https://delhipolice.gov.in/doc/POSH/POSH_ActRulesSO.pdf"
    ]
   },
   {
@@ -179,7 +204,10 @@
    "area": "Sexual offences against children, special courts",
    "handle": "https://www.indiacode.nic.in/handle/123456789/2079",
    "pdf_urls": [
-    "https://wcd.nic.in/sites/default/files/POCSO Act, 2012.pdf"
+    "https://megpolice.gov.in/sites/default/files/protection_children_from-sexual-offences_act.pdf",
+    "https://jharkhandhighcourt.nic.in/jjcpocso/act-rules/AA2012-32.pdf",
+    "https://wcd.nic.in/sites/default/files/POCSO Act, 2012.pdf",
+    "https://www.indiacode.nic.in/bitstream/123456789/15303/1/pocso_act%2c_2012.pdf"
    ]
   },
   {

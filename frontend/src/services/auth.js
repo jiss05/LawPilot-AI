@@ -33,15 +33,15 @@ export async function postAuth(endpoint, payload) {
     })
   } catch (error) {
     if (error?.name === 'AbortError') {
-      throw new Error('The server took too long to respond. Check that the backend and database are running.')
+      throw new Error('The server took too long to respond. Check that the backend and database are running.', { cause: error })
     }
-    throw new Error('Could not reach the server. Check your connection and try again.')
+    throw new Error('Could not reach the server. Check your connection and try again.', { cause: error })
   } finally {
     clearTimeout(timer)
   }
 
   // A crashed backend can return plain text ("Internal Server Error"), not JSON.
-  let result = {}
+  let result
   try {
     result = await response.json()
   } catch {

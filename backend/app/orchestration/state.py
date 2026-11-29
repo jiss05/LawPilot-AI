@@ -44,6 +44,9 @@ class OrchestratorState(TypedDict, total=False):
     requested_agent: str | None
     conversation_id: str | None
     history: list[dict[str, str]]
+    # Text used to search the knowledge base. Normally the message; for a
+    # follow-up ("explain that more simply") the previous question as well.
+    search_query: str
 
     # ---- classification and routing ----
     intent: str

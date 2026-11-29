@@ -57,7 +57,16 @@ ISSUE_MESSAGES = {
 }
 
 # [1]  [1, 2]  [1,2,3]
-_REF_RE = re.compile(r"\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\]")
+_REF_RE = re.compile(r"[\[【](\d{1,3}(?:\s*[,，]\s*\d{1,3})*)[\]】]")
+# Some models (gpt-oss on Groq) cite as 【1】 or 【1†L10-L12】.
+_ODD_REF_RE = re.compile(r"【\s*(\d{1,3}(?:\s*[,，]\s*\d{1,3})*)\s*(?:†[^】]*)?】")
+
+
+def normalise_citation_marks(text: str) -> str:
+    """'…bailment【1】' / '【2†L4-L9】' -> '…bailment[1]' / '[2]' so readers and checks see one style."""
+    if not text or "【" not in text:
+        return text
+    return _ODD_REF_RE.sub(lambda m: "[" + re.sub(r"\s*[,，]\s*", ", ", m.group(1)) + "]", text)
 # "quoted text" or “quoted text” of a useful length.
 _QUOTE_RE = re.compile(r"[\"“]([^\"“”]{12,600})[\"”]")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
@@ -148,19 +157,35 @@ def normalise(text: str | None) -> str:
 def referenced_numbers(text: str) -> list[int]:
     """Every [n] reference in the text, in order of first appearance."""
     seen: list[int] = []
-    for match in _REF_RE.finditer(text or ""):
-        for part in match.group(1).split(","):
+    for match in _REF_RE.finditer(normalise_citation_marks(text or "")):
+        for part in re.split(r"[,，]", match.group(1)):
             n = int(part.strip())
             if n not in seen:
                 seen.append(n)
     return seen
 
 
+# A defined term, not a quotation from a source:
+#   (hereinafter “the Claimant”), referred to as "the Agreement", called "the Act"
+_DEFINED_TERM_BEFORE = re.compile(
+    r"(hereinafter(?:\s+(?:called|referred\s+to\s+as|known\s+as))?|referred\s+to\s+as|"
+    r"(?:to\s+be\s+)?called|known\s+as|defined\s+as|styled|termed)\s*[,:(]?\s*$",
+    re.IGNORECASE,
+)
+MIN_QUOTE_WORDS = 3  # one- or two-word quoted phrases are names or labels, not quotations of law
+
+
 def _quotes_with_refs(text: str) -> list[tuple[str, list[int]]]:
-    """Quotations and the [n] references in the same sentence."""
+    """Quotations (of a source) and the [n] references in the same sentence."""
     results: list[tuple[str, list[int]]] = []
     for sentence in _SENTENCE_END_RE.split(text or ""):
-        quotes = [q.strip() for q in _QUOTE_RE.findall(sentence)]
+        quotes = []
+        for match in _QUOTE_RE.finditer(sentence):
+            quote = match.group(1).strip()
+            before = sentence[max(0, match.start() - 40):match.start()]
+            if _DEFINED_TERM_BEFORE.search(before) or len(quote.split()) < MIN_QUOTE_WORDS:
+                continue
+            quotes.append(quote)
         if not quotes:
             continue
         refs = referenced_numbers(sentence)
@@ -222,7 +247,7 @@ def verify_citations(
     `stored_sources` maps chunk_id -> {text, source_title, citation,
     section_ref, page_number, active}.
     """
-    text = text or ""
+    text = normalise_citation_marks(text or "")
     refs_in_text = referenced_numbers(text)
     by_ref = {c.get("ref"): c for c in citations if c.get("ref") is not None}
 

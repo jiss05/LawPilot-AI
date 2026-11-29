@@ -130,4 +130,4 @@ def test_chunks_carry_page_footnotes_and_drop_fragments():
     chunking = chunk_document(result, Mode.STATUTE)
     assert [c.section_ref for c in chunking.chunks] == ["Section 1"]
     assert chunking.footnotes_for(chunking.chunks[0]) == ['1. Subs. by Act 3 of 1951, s. 3 and Sch., for "Part A States".']
-    assert chunking.summary()["chunker_version"] == CHUNKER_VERSION == "1.1"
+    assert chunking.summary()["chunker_version"] == CHUNKER_VERSION == "1.2"

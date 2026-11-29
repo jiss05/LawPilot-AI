@@ -81,6 +81,17 @@ class ModelUnavailableError(ModelError):
     retryable = True
 
 
+class ModelAuthError(ModelUnavailableError):
+    """The hosted API rejected the key (missing, wrong, revoked or out of credit).
+
+    Not retryable: the same key fails the same way, so the gateway moves
+    straight to the backup provider.
+    """
+
+    code = "model_auth_failed"
+    retryable = False
+
+
 class ModelTimeoutError(ModelError):
     code = "model_timeout"
     retryable = True

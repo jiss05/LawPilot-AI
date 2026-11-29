@@ -94,6 +94,9 @@ class MetadataFilters:
     trust_tiers: frozenset[str] | None = None
     source_types: frozenset[str] | None = None
     metadata_equals: dict[str, Any] | None = None
+    # Restrict to these legal sources (ids as strings), e.g. the Act a
+    # question names ("under the Bharatiya Nyaya Sanhita").
+    source_ids: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)

@@ -16,6 +16,11 @@ import {
 import api from '../../services/api'
 import './AdminOverview.css'
 
+const requestStats = () => api.get('/admin/dashboard').then((response) => response.data.stats)
+
+const statsError = (err) =>
+  err.response?.data?.detail || 'Unable to load dashboard statistics. Please try again.'
+
 function AdminOverview() {
   const navigate = useNavigate()
 
@@ -26,22 +31,24 @@ function AdminOverview() {
   const fetchDashboard = async () => {
     setLoading(true)
     setError('')
-
     try {
-      const response = await api.get('/admin/dashboard')
-      setStats(response.data.stats)
+      setStats(await requestStats())
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          'Unable to load dashboard statistics. Please try again.'
-      )
+      setError(statsError(err))
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    fetchDashboard()
+    let active = true
+    requestStats()
+      .then((data) => active && setStats(data))
+      .catch((err) => active && setError(statsError(err)))
+      .finally(() => active && setLoading(false))
+    return () => {
+      active = false
+    }
   }, [])
 
   const statCards = [

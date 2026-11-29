@@ -4,6 +4,15 @@ import { Users, RefreshCw, Search } from 'lucide-react'
 import api from '../../services/api'
 import './AdminUsers.css'
 
+const requestUsers = (search, role) =>
+  api
+    .get('/users/admin/list', {
+      params: { search: search || undefined, role: role || undefined, limit: 100, offset: 0 },
+    })
+    .then((response) => response.data)
+
+const usersError = (err) => err.response?.data?.detail || 'Unable to load users. Please try again.'
+
 function AdminUsers() {
   const [users, setUsers] = useState([])
   const [total, setTotal] = useState(0)
@@ -15,31 +24,31 @@ function AdminUsers() {
   const fetchUsers = async () => {
     setLoading(true)
     setError('')
-
     try {
-      const response = await api.get('/users/admin/list', {
-        params: {
-          search: search || undefined,
-          role: role || undefined,
-          limit: 100,
-          offset: 0,
-        },
-      })
-
-      setUsers(response.data.users)
-      setTotal(response.data.total)
+      const data = await requestUsers(search, role)
+      setUsers(data.users)
+      setTotal(data.total)
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-        'Unable to load users. Please try again.'
-      )
+      setError(usersError(err))
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    fetchUsers()
+    let active = true
+    requestUsers(search, role)
+      .then((data) => {
+        if (!active) return
+        setUsers(data.users)
+        setTotal(data.total)
+        setError('')
+      })
+      .catch((err) => active && setError(usersError(err)))
+      .finally(() => active && setLoading(false))
+    return () => {
+      active = false
+    }
   }, [search, role])
 
   return (

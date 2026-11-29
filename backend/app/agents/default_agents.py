@@ -13,6 +13,7 @@ name in app/agents/registry.py:
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.agents.base import (
@@ -24,6 +25,7 @@ from app.agents.base import (
 )
 from app.llm.gateway import ModelGateway
 from app.llm.types import ChatMessage, GenerationRequest
+from app.verification.citations import normalise_citation_marks, referenced_numbers
 from app.safety.responses import (
     NO_ANSWER_MESSAGE,
     NO_ANSWER_TOKEN,
@@ -35,6 +37,8 @@ from app.orchestration.state import (
     INTENT_LEGAL_INFORMATION,
 )
 
+logger = logging.getLogger("app.agents")
+
 MAX_HISTORY_MESSAGES = 6
 MAX_SOURCE_CHARS = 1200
 
@@ -42,11 +46,19 @@ MAX_SOURCE_CHARS = 1200
 _GROUNDING = (
     "ANSWER ONLY FROM THE SOURCES (MOST IMPORTANT RULE):\n"
     "You have no legal knowledge of your own. The numbered SOURCES below are "
-    "the ONLY law you know. Before writing anything, check: do the SOURCES "
-    "directly answer this exact question?\n"
-    f"If they do not, reply with exactly {NO_ANSWER_TOKEN} and nothing "
-    "else. Do this when the SOURCES are about a different subject, only "
-    "share a keyword with the question, or only partly answer it.\n"
+    "the ONLY law you know. Before writing anything, decide which SOURCES "
+    "are relevant to the question.\n"
+    "A source is RELEVANT when it deals with the same legal topic as the "
+    "question (the same Act, offence, right, contract type or procedure), even "
+    "if it does not state the exact answer. Example: for 'liability of a bailee "
+    "if goods are lost', sections on bailment and the bailee's duties are "
+    "relevant.\n"
+    "If at least one SOURCE is relevant, you MUST answer: explain what the "
+    "relevant SOURCES say about the question, with citations, and say clearly "
+    "which part they do not cover. Do not refuse the whole question.\n"
+    f"Reply with exactly {NO_ANSWER_TOKEN} and nothing else ONLY when NONE of "
+    "the SOURCES is relevant (they are about a different subject or only share "
+    "a keyword with the question).\n"
     "Never mention, suggest or correct towards any Act, Code, section or "
     "case that is not written in the SOURCES, not even to say it 'may "
     "apply'. Do not add practical steps or advice that the SOURCES do not "
@@ -209,9 +221,22 @@ class PromptAgent:
         ))
 
         handoff_to, reason = self.handoff(ctx)
+        result.text = normalise_citation_marks(result.text)
 
         # The model said the sources do not answer the question.
         if NO_ANSWER_TOKEN in (result.text or ""):
+            # A cited partial answer that also flags the uncovered part with
+            # the token keeps its answer (the grounding gate still checks it).
+            remainder = " ".join(result.text.replace(NO_ANSWER_TOKEN, " ").split())
+            if referenced_numbers(remainder) and len(remainder.split()) >= 12:
+                result.text = result.text.replace(NO_ANSWER_TOKEN, "").strip()
+        if NO_ANSWER_TOKEN in (result.text or ""):
+            logger.warning(
+                "agent=%s said the sources do not answer; retrieved=%s reply=%r", self.name,
+                [f"{s.get('source_title')} | {s.get('section_ref') or s.get('citation') or ''}"[:80]
+                 for s in ctx.sources],
+                (result.text or "")[:160],
+            )
             return AgentResult(
                 content=NO_ANSWER_MESSAGE,
                 citations=[],

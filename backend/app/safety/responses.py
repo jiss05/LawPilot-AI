@@ -95,6 +95,12 @@ def detect_conflicts(sources: Iterable[Mapping[str, Any]]) -> list[dict[str, Any
         for a in range(len(members)):
             for b in range(a + 1, len(members)):
                 (ra, sa), (rb, sb) = members[a], members[b]
+                # Two chunks of the same document are consecutive parts of one
+                # edition (a long section is split into several chunks), not
+                # two editions that disagree.
+                da, db = sa.get("document_id"), sb.get("document_id")
+                if da and db and da == db:
+                    continue
                 ta, tb = normalise(sa.get("text"))[:1500], normalise(sb.get("text"))[:1500]
                 if not ta or not tb or ta == tb:
                     continue

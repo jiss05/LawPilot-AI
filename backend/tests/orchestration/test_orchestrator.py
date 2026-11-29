@@ -75,7 +75,7 @@ def test_model_classifier_invalid_label_falls_back_to_rules():
     (["CLIENT"], "Can my landlord evict me?", "client"),
     (["CLIENT"], "Find case law on Section 138", "client"),          # best permitted for a client
     (["LAWYER"], "Find case law on Section 138", "lawyer"),
-    (["LAWYER"], "Can my landlord evict me?", "client"),             # plain-language question
+    (["LAWYER"], "Can my landlord evict me?", "lawyer"),             # lawyers always get the lawyer agent
     (["JUDGE"], "Can my landlord evict me?", "judge_support"),
     (["JUDGE"], "Summarise the arguments in this judgment", "judge_support"),
     (["ADMIN"], "Summarise the arguments in this judgment", "judge_support"),
@@ -262,3 +262,46 @@ def test_agent_crash_gives_safe_failure():
 
 def test_default_registry_has_all_agents():
     assert sorted(build_default_registry().names()) == ["client", "judge_support", "lawyer"]
+
+
+# ---------------------------------------------------------------- follow-ups
+HISTORY = [{"role": "user", "content": "What are the rights of a tenant against eviction?"},
+           {"role": "assistant", "content": "A tenant ... [1]"}]
+
+
+def test_follow_up_without_legal_words_is_not_rejected():
+    seen = {}
+
+    def retriever(query, state):
+        seen["query"] = query
+        return sample_sources(query, state)
+
+    gw = gateway(responder=lambda req, model: '{"intent": "out_of_scope", "confidence": 0.9}'
+                 if req.json_mode else "Explained simply [1].")
+    orch = LegalOrchestrator(gateway=gw, classifier=RequestClassifier(gw, use_model=True), retriever=retriever)
+    state = orch.run(message="Can you explain that in simpler words?", roles=["CLIENT"], history=HISTORY)
+    assert state["answered_by"] == "client" and state["status"] == "completed"
+    assert "tenant" in seen["query"] and "simpler words" in seen["query"]
+
+
+def test_off_topic_message_in_legal_chat_is_still_rejected():
+    state = orchestrator(retriever=sample_sources).run(
+        message="Give me a biryani recipe", roles=["CLIENT"], history=HISTORY)
+    assert state["answered_by"] is None and state["status"] == "rejected"
+
+
+def test_first_message_still_searched_on_its_own():
+    seen = {}
+
+    def retriever(query, state):
+        seen["query"] = query
+        return sample_sources(query, state)
+
+    orchestrator(retriever=retriever).run(message="Can my landlord evict me?", roles=["CLIENT"])
+    assert seen["query"] == "Can my landlord evict me?"
+
+
+def test_model_fullwidth_citations_are_not_mistaken_for_uncited():
+    gw = gateway(["Relevant provisions and principles apply here【1】."])
+    state = orchestrator(gw, retriever=sample_sources).run(message="Can my landlord evict me?", roles=["CLIENT"])
+    assert "[1]" in state["answer"] and "No answer available" not in state["answer"]

@@ -15,6 +15,25 @@ import {
 import api from '../../services/api'
 import './AdminLegalSources.css'
 
+// Sources plus the documents of each source (a failed document list counts as empty).
+async function requestSources() {
+  const response = await api.get('/knowledge-sources')
+  const sources = response.data
+  const documentResults = await Promise.all(
+    sources.map(async (source) => {
+      try {
+        const documentResponse = await api.get(`/knowledge-sources/${source.id}/documents`)
+        return [source.id, documentResponse.data]
+      } catch {
+        return [source.id, []]
+      }
+    })
+  )
+  return { sources, documentsBySource: Object.fromEntries(documentResults) }
+}
+
+const sourcesError = (err) => err.response?.data?.detail || 'Unable to load legal sources.'
+
 function AdminLegalSources() {
   const [sources, setSources] = useState([])
   const [documentsBySource, setDocumentsBySource] = useState({})
@@ -95,42 +114,30 @@ function AdminLegalSources() {
   const fetchSources = async () => {
     setLoading(true)
     setError('')
-
     try {
-      const response = await api.get('/knowledge-sources')
-      const loadedSources = response.data
-
-      setSources(loadedSources)
-
-      const documentResults = await Promise.all(
-        loadedSources.map(async (source) => {
-          try {
-            const documentResponse = await api.get(
-              `/knowledge-sources/${source.id}/documents`
-            )
-
-            return [source.id, documentResponse.data]
-          } catch {
-            return [source.id, []]
-          }
-        })
-      )
-
-      setDocumentsBySource(
-        Object.fromEntries(documentResults)
-      )
+      const loaded = await requestSources()
+      setSources(loaded.sources)
+      setDocumentsBySource(loaded.documentsBySource)
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-        'Unable to load legal sources.'
-      )
+      setError(sourcesError(err))
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    fetchSources()
+    let active = true
+    requestSources()
+      .then((loaded) => {
+        if (!active) return
+        setSources(loaded.sources)
+        setDocumentsBySource(loaded.documentsBySource)
+      })
+      .catch((err) => active && setError(sourcesError(err)))
+      .finally(() => active && setLoading(false))
+    return () => {
+      active = false
+    }
   }, [])
 
   const handleChange = (e) => {

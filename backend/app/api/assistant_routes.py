@@ -60,6 +60,12 @@ def get_orchestrator() -> LegalOrchestrator:
 
 
 
+# Passages given to the agents per question. With ~20 Acts loaded, 5 was too
+# few: a long question could fill all 5 with near-misses and lose the section
+# that actually answers it.
+CHAT_RETRIEVAL_TOP_K = 8
+
+
 def _make_retriever(db: Session, user: User):
     """Search the knowledge base using the user's matter access."""
 
@@ -90,7 +96,7 @@ def _make_retriever(db: Session, user: User):
             db,
             query,
             access=access_context_for(user, matter_ids),
-            top_k=5,
+            top_k=CHAT_RETRIEVAL_TOP_K,
         )
 
         return [
@@ -102,6 +108,9 @@ def _make_retriever(db: Session, user: User):
                 "url": c.source.url,
                 "page_number": c.source.page_number,
                 "section_ref": c.source.section_ref,
+                # Edition the chunk belongs to: chunks of the same document are
+                # parts of one text, never "conflicting editions".
+                "document_id": str(c.source.document_id) if getattr(c.source, "document_id", None) else None,
             }
             for c in response.results
         ]

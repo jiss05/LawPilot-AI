@@ -45,6 +45,8 @@ def _matches_metadata(chunk: IndexedChunk | SearchHit, filters: MetadataFilters)
         return False
     if filters.source_types is not None and chunk.source_type not in filters.source_types:
         return False
+    if filters.source_ids is not None and str(chunk.source.source_id) not in filters.source_ids:
+        return False
     if filters.metadata_equals:
         chunk_meta = chunk.metadata or {}
         for key, expected in filters.metadata_equals.items():

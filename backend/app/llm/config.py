@@ -21,16 +21,33 @@ Example backend/.env:
     LLM_FALLBACK_MODEL=qwen2.5:3b-instruct
     LLM_TEMPERATURE=0.2
     LLM_REQUEST_TIMEOUT_SECONDS=120
+
+Hosted model (Grok by xAI, or any OpenAI-compatible API) with Ollama as backup:
+
+    LLM_PROVIDER=grok
+    LLM_API_KEY=<your xAI key>          # never commit this
+    LLM_MODEL=grok-4.7                  # see https://docs.x.ai/developers/models
+    LLM_FALLBACK_PROVIDER=ollama
+    LLM_FALLBACK_MODEL=qwen2.5:7b-instruct
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_MODEL = "qwen2.5:7b-instruct"
+
+# Providers that speak the OpenAI chat-completions API, with their default URL.
+OPENAI_COMPATIBLE_PROVIDERS = {
+    "grok": "https://api.x.ai/v1",
+    "xai": "https://api.x.ai/v1",
+    "groq": "https://api.groq.com/openai/v1",   # free tier, no card (console.groq.com)
+    "openai_compatible": "",
+}
+KNOWN_PROVIDERS = {"ollama", "fake", *OPENAI_COMPATIBLE_PROVIDERS}
 
 
 class ModelSettings(BaseSettings):
@@ -42,9 +59,31 @@ class ModelSettings(BaseSettings):
         populate_by_name=True,
     )
 
-    # Which backend serves the model. "ollama" for real use; "fake" returns
-    # canned answers so the API and tests run without Ollama installed.
+    # Which backend serves the model: "ollama" (local), "grok" (xAI API),
+    # "openai_compatible" (any OpenAI-style API, set LLM_API_BASE_URL), or
+    # "fake" (canned answers for tests).
     provider: str = "ollama"
+
+    # Hosted (OpenAI-compatible) providers. The key is a secret: it is never
+    # logged, returned by the API, or written to model_runs.
+    api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("LLM_API_KEY", "XAI_API_KEY"),
+    )
+    # Empty = the provider's default (https://api.x.ai/v1 for grok).
+    api_base_url: str = ""
+
+    # Reasoning models (gpt-oss on Groq, Grok 4) "think" before answering and
+    # the thinking uses the max_tokens budget. Effort: low | medium | high
+    # (empty = don't send). The budget is added on top of each request's limit
+    # so short calls like the classifier still get a visible answer.
+    reasoning_effort: str = ""
+    reasoning_token_budget: int = 0
+
+    # Backup provider used when the main one fails (down, timeout, quota,
+    # bad key). Typically "ollama" when the main provider is hosted.
+    # Empty = only LLM_FALLBACK_MODEL on the main provider.
+    fallback_provider: str = ""
 
     ollama_base_url: str = Field(
         default="http://localhost:11434",
@@ -77,10 +116,19 @@ class ModelSettings(BaseSettings):
     # (SCRUM-20: "Model execution details are recorded").
     record_runs: bool = True
 
-    @field_validator("provider")
+    @field_validator("provider", "fallback_provider")
     @classmethod
     def _lower(cls, value: str) -> str:
-        return value.strip().lower()
+        value = (value or "").strip().lower()
+        if value and value not in KNOWN_PROVIDERS:
+            raise ValueError(
+                f"Unknown LLM provider '{value}'. Use one of: {', '.join(sorted(KNOWN_PROVIDERS))}."
+            )
+        return value
+
+    @property
+    def resolved_api_base_url(self) -> str:
+        return (self.api_base_url or OPENAI_COMPATIBLE_PROVIDERS.get(self.provider, "")).rstrip("/")
 
     @field_validator("model")
     @classmethod

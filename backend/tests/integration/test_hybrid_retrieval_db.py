@@ -122,3 +122,24 @@ def test_vector_store_down_degrades_to_keyword_search(db, settings, admin, clien
     response = search(db, down, client_user, "penalty stipulated")
     assert response.degraded == ["vector"]
     assert response.results and response.results[0].channels == ("keyword",)
+
+
+def test_rare_word_outweighs_common_words(db, settings, admin, client_user):
+    """IDF weighting: 'stipulated' (rare) decides, not 'contract'/'party' (everywhere)."""
+    ingest_statute(db, settings, admin)
+    query = "contract party breach contract party penalty stipulated"
+    hits = keyword_candidates(db, query, access_context_for(client_user), None, 5)
+    assert hits
+    response = search(db, settings, client_user, query)
+    assert response.results[0].source.section_ref == "Section 74"
+
+
+def test_question_naming_an_act_searches_inside_it(db, settings, admin, client_user):
+    from app.rag.act_scope import clear_cache
+
+    ingest_statute(db, settings, admin, title="Sample Contract Act, 1872")
+    other = ingest_statute(db, settings, admin, title="Imaginary Tenancy Code, 1999")
+    clear_cache()
+    response = search(db, settings, client_user,
+                      "What does the Imaginary Tenancy Code say about compensation for breach?", top_k=3)
+    assert response.results[0].source.source_title == "Imaginary Tenancy Code, 1999"

@@ -35,7 +35,7 @@ from app.agents.registry import AgentRegistry, build_default_registry
 from app.llm.gateway import ModelGateway, get_model_gateway
 from app.llm.types import ModelError
 from app.orchestration import permissions
-from app.orchestration.classifier import RequestClassifier
+from app.orchestration.classifier import _NON_LEGAL, RequestClassifier, classify_by_rules
 from app.safety.responses import (
     NO_ANSWER_MESSAGE,
     assess_reliability,
@@ -69,7 +69,11 @@ Retriever = Callable[[str, OrchestratorState], list[dict[str, Any]]]
 
 # Which agent suits each intent best, in order of preference.
 INTENT_AGENTS: dict[str, tuple[str, ...]] = {
-    INTENT_LEGAL_INFORMATION: ("client", "lawyer", "judge_support"),
+    # A lawyer asking a plain question still gets the lawyer agent (precise,
+    # cited); "explain to my client in simple terms" is handed to the client
+    # agent by LawyerAgent.handoff. Clients only have the client agent and
+    # judges only the judge support agent, so this order does not affect them.
+    INTENT_LEGAL_INFORMATION: ("lawyer", "client", "judge_support"),
     INTENT_LEGAL_RESEARCH: ("lawyer", "judge_support", "client"),
     INTENT_DOCUMENT_DRAFTING: ("lawyer", "client"),
     INTENT_CASE_ANALYSIS: ("judge_support", "lawyer"),
@@ -102,7 +106,7 @@ class LegalOrchestrator:
         registry: AgentRegistry | None = None,
         retriever: Retriever | None = None,
         classifier: RequestClassifier | None = None,
-        retrieval_top_k: int = 5,
+        retrieval_top_k: int = 8,
     ) -> None:
         self.gateway = gateway or get_model_gateway()
         self.registry = registry or build_default_registry()
@@ -189,8 +193,24 @@ class LegalOrchestrator:
             return {"intent": INTENT_OUT_OF_SCOPE, "intent_confidence": 1.0,
                     "classified_by": "rules", "trace": ["classify:empty"]}
         c = self.classifier.classify(state["message"])
-        return {"intent": c.intent, "intent_confidence": c.confidence,
-                "classified_by": c.classified_by, "trace": [f"classify:{c.intent}"]}
+        previous = _previous_user_message(state.get("history") or [])
+        if (c.intent == INTENT_OUT_OF_SCOPE and previous
+                and not _NON_LEGAL.search(state["message"])):
+            # A follow-up in a legal conversation ("explain that more simply",
+            # "what about the second point?") has no legal words of its own.
+            # Judge it together with the question it follows.
+            prior = classify_by_rules(previous)  # cheap: no second model call
+            if prior.intent != INTENT_OUT_OF_SCOPE:
+                return {"intent": prior.intent, "intent_confidence": prior.confidence,
+                        "classified_by": f"{prior.classified_by}+follow_up",
+                        "search_query": f"{previous}\n{state['message']}",
+                        "trace": [f"classify:{prior.intent}:follow_up"]}
+        update = {"intent": c.intent, "intent_confidence": c.confidence,
+                  "classified_by": c.classified_by, "trace": [f"classify:{c.intent}"]}
+        if previous and c.intent != INTENT_OUT_OF_SCOPE and len(state["message"].split()) <= 12:
+            # Short follow-ups search better with the question they refer to.
+            update["search_query"] = f"{previous}\n{state['message']}"
+        return update
 
     def _route(self, state: OrchestratorState) -> dict:
         roles = state["roles"]
@@ -231,7 +251,7 @@ class LegalOrchestrator:
         if retriever is None:
             return {"sources": [], "trace": ["retrieve:skipped"]}
         try:
-            sources = retriever(state["message"], state)[: self.retrieval_top_k]
+            sources = retriever(state.get("search_query") or state["message"], state)[: self.retrieval_top_k]
         except Exception as exc:  # answer without sources rather than failing
             logger.warning("Retrieval failed request_id=%s: %s", state.get("request_id"), type(exc).__name__)
             return {"sources": [], "warnings": ["retrieval_unavailable"], "trace": ["retrieve:failed"]}
@@ -350,6 +370,11 @@ class LegalOrchestrator:
         # (they go through second-lawyer review and keep their warnings).
         blocked = self._ungrounded(state, final, report)
         if blocked:
+            logger.warning(
+                "answer withheld request_id=%s agent=%s reasons=%s unsupported=%s sources=%s",
+                state.get("request_id"), final.get("agent"), blocked,
+                report.unsupported_mentions[:5], len(sources),
+            )
             return {"answer": NO_ANSWER_MESSAGE, "answered_by": final["agent"],
                     "citations": [], "status": STATUS_COMPLETED,
                     "verification": report.summary(), "conflicts": [],
@@ -357,7 +382,10 @@ class LegalOrchestrator:
                     "warnings": blocked, "trace": ["finalize:no_grounded_answer"]}
 
         conflicts = detect_conflicts(sources)
-        answer += conflict_note(conflicts)
+        if state.get("intent") != INTENT_DOCUMENT_DRAFTING:
+            # A legal draft is a document the lawyer will send; the conflict is
+            # reported in `warnings` / `conflicts`, not pasted into its text.
+            answer += conflict_note(conflicts)
         reliability = assess_reliability(
             status=status,
             citations=citations,
@@ -464,6 +492,13 @@ def _unreliable(status: str, warnings=()) -> dict:
     r = assess_reliability(status=status, citations=[], verification=None,
                            conflicts=[], warnings=warnings, safe_fallback=True)
     return {"reliable": False, "notice": r.notice, "verification": {}, "conflicts": []}
+
+
+def _previous_user_message(history: list[dict[str, str]]) -> str:
+    for turn in reversed(history):
+        if turn.get("role") == "user" and (turn.get("content") or "").strip():
+            return turn["content"].strip()
+    return ""
 
 
 def _failed(state: OrchestratorState) -> bool:

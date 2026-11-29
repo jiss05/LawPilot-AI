@@ -377,6 +377,33 @@ _WATERMARK_RE = re.compile(r"India\s?Code(?!\s+of\b)")
 _GLUED_SECTION_RE = re.compile(r"(?<=[.;:\]—-])\s{3,}(?=(\d{1,2}\s?\[)?\d{1,4}[A-Z]{0,3}\.\s*[A-Z(\[\"'])")
 
 
+# Running headers that are NOT at the very top/bottom of the text layer, so
+# the position-based check above misses them, and that would otherwise be
+# read as headings ("Sec. 1] THE GAZETTE OF INDIA EXTRAORDINARY 87" became
+# the "section" of BNS s.318(4)).
+#   * Gazette of India:   "THE GAZETTE OF INDIA EXTRAORDINARY", "[Part II—",
+#                         "Sec. 1]", "68 THE GAZETTE OF INDIA EXTRAORDINARY [Part II—"
+#   * Browser print-outs: "11/29/26, 4:56 PM Negotiable Instruments Act | ...",
+#                         "https://session.delhi.gov.in/... 14/18"
+#   * Separator rules:    "______________"
+_NOISE_LINE_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:\d{1,4}\s+)?(?:Sec\.\s*\d\]\s*)?THE\s+GAZETTE\s+OF\s+INDIA(?:\s+EXTRAORDINARY)?\s*(?:\d{1,4})?\s*(?:\[\s*Part\s+[IVX]+\s*[—–-]?\s*(?:Sec\.\s*\d\])?)?"
+    r"|\[?\s*Part\s+[IVX]+\s*[—–-]\s*(?:Sec\.\s*\d\])?"
+    r"|Sec\.\s*\d\]"
+    r"|_{5,}"
+    r"|\d{1,2}/\d{1,2}/\d{2,4},\s*\d{1,2}:\d{2}\s*[AP]M\b.*"
+    r"|https?://\S+(?:\s+\d{1,3}/\d{1,3})?"
+    r")\s*(?:_{3,}\s*)?$",  # the header and the rule under it can share one line
+    re.IGNORECASE,
+)
+
+
+def is_noise_line(line: str) -> bool:
+    """Gazette running headers, browser print headers/footers and separator rules."""
+    return bool(line.strip()) and bool(_NOISE_LINE_RE.match(line))
+
+
 def remove_watermarks(line: str) -> str:
     # Replaced by a space (not removed) so the spacing around it survives
     # for split_glued_sections; extra spaces are harmless later on.
@@ -410,7 +437,10 @@ def clean_pages(pages: list[PageText], header_footer_min_ratio: float = 0.5) -> 
                                        is_table_of_contents=True))
             continue
         lines, removed = _strip_edges(lines, repeated)
-        report.edge_lines_removed += removed
+        noise = [line for line in lines if is_noise_line(line)]
+        if noise:
+            lines = [line for line in lines if not is_noise_line(line)]
+        report.edge_lines_removed += removed + len(noise)
         lines = split_glued_sections([remove_watermarks(line) for line in lines])
         lines, footnote_lines = split_footnotes(lines)
         footnotes = lines_to_paragraphs(footnote_lines) if footnote_lines else []

@@ -13,6 +13,27 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+import os
+
+from app.llm import config as _llm_config
+
+# Tests must not depend on a developer's backend/.env (e.g. LLM_PROVIDER=groq,
+# a real API key, a different model). Ignore the file and any LLM_* variables
+# that load_dotenv() copied into the environment.
+_llm_config.ModelSettings.model_config["env_file"] = None
+_LLM_ENV = ("LLM_", "OLLAMA_", "XAI_API_KEY")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_llm_env(monkeypatch):
+    for name in list(os.environ):
+        if name.startswith(_LLM_ENV):
+            monkeypatch.delenv(name, raising=False)
+    _llm_config.get_model_settings.cache_clear()
+    yield
+    _llm_config.get_model_settings.cache_clear()
+
+
 from app.rag.sources import build_citation
 from app.rag.types import (
     VISIBILITY_INTERNAL,

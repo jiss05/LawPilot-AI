@@ -159,3 +159,15 @@ def test_validation_errors_do_not_echo_submitted_values():
     assert r.status_code == 422
     assert "12345678901" not in r.text
     assert all({"loc", "msg", "type"} >= set(e) for e in r.json()["detail"])
+
+
+def test_chunks_of_the_same_document_are_not_conflicting_editions():
+    from app.safety.responses import detect_conflicts
+
+    part1 = {"source_title": "Transfer of Property Act, 1882", "section_ref": "Section 106",
+             "citation": "Section 106", "document_id": "doc-1",
+             "text": "Duration of certain leases in absence of written contract or local usage. In the absence of a contract"}
+    part2 = {**part1, "text": "Notice under sub-section (1) shall be in writing, signed by or on behalf of the person giving it"}
+    assert detect_conflicts([part1, part2]) == []
+    other_edition = {**part2, "document_id": "doc-2"}
+    assert detect_conflicts([part1, other_edition])  # different editions still flagged

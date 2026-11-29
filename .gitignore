@@ -51,3 +51,4 @@ backend/storage/
 
 # Uploaded legal documents
 backend/legal_documents/
+backend/storage/e2e/

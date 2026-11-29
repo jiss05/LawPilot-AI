@@ -77,3 +77,10 @@ def test_drafts_are_not_blocked_but_still_flagged():
     assert state["answer"].startswith("LEGAL NOTICE")
     assert "unsupported_provisions" in state["warnings"]
     assert state["reliable"] is False
+
+
+def test_cited_partial_answer_with_token_is_kept():
+    reply = ("A bailment is the delivery of goods for a purpose [1]. A bailee who uses the goods "
+             "without authority must compensate the bailor for any damage [1]. " + NO_ANSWER_TOKEN)
+    state = run(reply, message="What is the liability of a bailee if goods are lost?")
+    assert state["answer"].startswith("A bailment") and NO_ANSWER_TOKEN not in state["answer"]

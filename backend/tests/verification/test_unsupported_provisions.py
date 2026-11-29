@@ -86,3 +86,28 @@ def test_parsing():
         ("article", "21"), ("section", "138A")]
     assert acts_named("under the Code of Criminal Procedure, 1973 and the Act") == ["Code of Criminal Procedure, 1973"]
     assert acts_named("This Act and the Code apply.") == []
+
+
+def test_fullwidth_citation_marks_are_normalised_and_counted():
+    from app.verification.citations import normalise_citation_marks, referenced_numbers
+
+    text = "A bailee must take care【1】 and is liable【2†L4-L9】, see also【1，3】."
+    assert normalise_citation_marks(text) == "A bailee must take care[1] and is liable[2], see also[1, 3]."
+    assert referenced_numbers(text) == [1, 2, 3]
+    assert normalise_citation_marks("plain [1] text") == "plain [1] text"
+
+
+def test_defined_terms_in_drafts_are_not_unattributed_quotes():
+    from app.verification.citations import verify_citations
+
+    text = ('Ravi Kumar (hereinafter “the Claimant”) and ABC Repairs (hereinafter referred to as '
+            '"the Addressee"). The goods were delivered under the "repair agreement".')
+    report = verify_citations(text, [], {})
+    assert report.unattributed_quotes == [] and not report.has_failures
+
+
+def test_real_quotation_without_citation_still_flagged():
+    from app.verification.citations import verify_citations
+
+    text = 'The law says "the bailee is bound to take as much care of the goods bailed to him" here.'
+    assert verify_citations(text, [], {}).unattributed_quotes

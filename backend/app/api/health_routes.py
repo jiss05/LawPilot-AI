@@ -66,4 +66,5 @@ def llm():
         info = get_model_gateway().health()
     except Exception as exc:  # e.g. invalid LLM_PROVIDER
         info = {"status": "unavailable", "error": type(exc).__name__}
-    return JSONResponse(status_code=200 if info.get("status") == "ok" else 503, content=info)
+    # "degraded" = main provider down but the backup (e.g. Ollama) answers.
+    return JSONResponse(status_code=200 if info.get("status") in ("ok", "degraded") else 503, content=info)

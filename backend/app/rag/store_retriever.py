@@ -42,7 +42,7 @@ import hashlib
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
@@ -53,6 +53,7 @@ from app.ingestion.config import IngestionSettings, get_ingestion_settings
 from app.ingestion.embeddings import EmbeddingProvider, get_embedding_provider
 from app.ingestion.errors import ExtractionError
 from app.ingestion.vector_store import QdrantVectorStore
+from app.rag.act_scope import mentioned_source_ids, strip_act_names
 from app.rag.filters import ADMIN_ROLE, filter_search_hits
 from app.rag.ranking import DEFAULT_RRF_K, deduplicate_chunks, reciprocal_rank_fusion
 from app.rag.sources import build_citation, require_source_info
@@ -116,6 +117,8 @@ def qdrant_filter(access: AccessContext, filters: MetadataFilters | None):
         ):
             if values:
                 must.append(models.FieldCondition(key=key, match=models.MatchAny(any=sorted(values))))
+        if filters.source_ids:
+            must.append(models.FieldCondition(key="source_id", match=models.MatchAny(any=sorted(filters.source_ids))))
 
     if _can_see_all(access):
         return models.Filter(must=must) if must else None
@@ -148,22 +151,70 @@ _TSQUERY = """
     ), ' | '), ''))
 """
 
+# Scoring: every matched word counts by how RARE it is in the whole library
+# (BM25-style inverse document frequency), plus the usual ts_rank_cd density
+# as a tie-breaker. Without this, common words ("punishment", "charged",
+# "section", "act") outweigh the one decisive word ("cheating", "138").
+# Step 1 (SQL): the best `pool` chunks by density, with the query words each
+# one contains. Step 2 (Python): add the IDF of the words it contains.
+# Document frequencies are counted once per word and cached (see _idf).
 _KEYWORD_SQL = f"""
-    WITH q AS (SELECT {_TSQUERY} AS query)
-    SELECT c.id AS chunk_id,
-           ts_rank_cd(to_tsvector('english', c.text), q.query, 32) AS score
-    FROM document_chunks c
-    JOIN knowledge_documents d ON d.id = c.knowledge_document_id
-    JOIN source_versions v ON v.id = c.source_version_id
-    JOIN knowledge_sources s ON s.id = v.source_id
+    WITH q AS (SELECT {_TSQUERY} AS query,
+                      tsvector_to_array(to_tsvector('english', :query)) AS lexemes),
+    pool AS (
+        SELECT c.id AS chunk_id, c.text,
+               ts_rank_cd(to_tsvector('english', c.text), q.query, 32) AS density
+        FROM document_chunks c
+        JOIN knowledge_documents d ON d.id = c.knowledge_document_id
+        JOIN source_versions v ON v.id = c.source_version_id
+        JOIN knowledge_sources s ON s.id = v.source_id
+        CROSS JOIN q
+        WHERE to_tsvector('english', c.text) @@ q.query
+          AND v.status = :active
+          AND d.processing_status IN :ready
+          {{conditions}}
+        ORDER BY density DESC, c.id
+        LIMIT :pool
+    )
+    SELECT p.chunk_id, p.density,
+           ARRAY(SELECT lexeme FROM unnest(q.lexemes) AS lexeme
+                 WHERE tv.vec @@ to_tsquery('simple', quote_literal(lexeme))) AS matched
+    FROM pool p
     CROSS JOIN q
-    WHERE to_tsvector('english', c.text) @@ q.query
-      AND v.status = :active
-      AND d.processing_status IN :ready
-      {{conditions}}
-    ORDER BY score DESC, c.id
-    LIMIT :limit
+    CROSS JOIN LATERAL (SELECT to_tsvector('english', p.text) AS vec) tv
 """
+
+_DF_SQL = text("""
+    SELECT t.lexeme,
+           (SELECT count(*) FROM document_chunks c
+            WHERE to_tsvector('english', c.text) @@ to_tsquery('simple', quote_literal(t.lexeme))) AS df
+    FROM unnest(CAST(:lexemes AS text[])) AS t(lexeme)
+""")
+_TOTAL_SQL = text("SELECT count(*) FROM document_chunks")
+
+# word -> document frequency, and the chunk total, cached for _DF_TTL seconds
+# (new uploads shift them only slightly; the cache refreshes on its own).
+_DF_TTL = 600.0
+_df_cache: dict[str, tuple[float, int]] = {}
+_total_cache: tuple[float, int] | None = None
+
+
+def _idf(db: Session, lexemes: set[str]) -> dict[str, float]:
+    """BM25 inverse document frequency of each word, from cached counts."""
+    import math
+
+    global _total_cache
+    now = time.monotonic()
+    total = max(int(db.execute(_TOTAL_SQL).scalar() or 0), 1)
+    if _total_cache is None or _total_cache[1] != total:
+        _df_cache.clear()  # chunks were added or deleted: counts are stale
+        _total_cache = (now, total)
+    missing = sorted(w for w in lexemes if w not in _df_cache or now - _df_cache[w][0] > _DF_TTL)
+    if missing:
+        for row in db.execute(_DF_SQL, {"lexemes": missing}):
+            _df_cache[row.lexeme] = (now, int(row.df))
+    return {w: math.log(1 + (total - _df_cache[w][1] + 0.5) / (_df_cache[w][1] + 0.5))
+            for w in lexemes if w in _df_cache}
 
 
 def _sql_conditions(access: AccessContext, filters: MetadataFilters | None) -> tuple[str, dict[str, Any], list]:
@@ -181,6 +232,10 @@ def _sql_conditions(access: AccessContext, filters: MetadataFilters | None) -> t
                 clauses.append(f"{column} IN :{name}")
                 params[name] = sorted(values)
                 expanding.append(bindparam(name, expanding=True))
+        if filters.source_ids:
+            clauses.append("s.id::text IN :source_ids")
+            params["source_ids"] = sorted(filters.source_ids)
+            expanding.append(bindparam("source_ids", expanding=True))
     if not _can_see_all(access):
         visible = ["d.visibility = 'public'"]
         if access.is_internal:
@@ -192,8 +247,29 @@ def _sql_conditions(access: AccessContext, filters: MetadataFilters | None) -> t
     return sql, params, expanding
 
 
+# Everyday words whose statute wording has a different stem, so the keyword
+# search would miss the provision: "goods were lost" vs "loss of the goods".
+_LAY_TO_STATUTE = {
+    "lost": "loss", "losing": "loss", "stolen": "theft", "stole": "theft", "steal": "theft",
+    "fired": "dismissal", "sacked": "dismissal", "evict": "eviction ejectment", "evicted": "eviction ejectment",
+    "kicked": "eviction", "bounced": "dishonour", "bounce": "dishonour", "jail": "imprisonment",
+    "prison": "imprisonment", "fine": "fine", "divorced": "divorce dissolution", "cheated": "cheating",
+    "fraud": "fraudulently", "bribe": "gratification", "kidnapped": "kidnapping", "beaten": "hurt",
+    "beat": "hurt", "wages": "wages salary", "salary": "salary wages", "rent": "rent",
+}
+_WORD_RE = re.compile(r"[A-Za-z]+")
+
+
+def expand_query(query: str) -> str:
+    """Add the statute's wording for common everyday words (keyword channel only)."""
+    extra = [_LAY_TO_STATUTE[w.lower()] for w in _WORD_RE.findall(query) if w.lower() in _LAY_TO_STATUTE]
+    extra = [e for e in extra if e.lower() not in query.lower()]
+    return f"{query} {' '.join(extra)}" if extra else query
+
+
 def keyword_candidates(db: Session, query: str, access: AccessContext,
                        filters: MetadataFilters | None, limit: int) -> list[tuple[UUID, float]]:
+    query = expand_query(query)
     conditions, params, expanding = _sql_conditions(access, filters)
     statement = text(_KEYWORD_SQL.format(conditions=conditions)).bindparams(
         bindparam("ready", expanding=True), *expanding
@@ -202,10 +278,16 @@ def keyword_candidates(db: Session, query: str, access: AccessContext,
         "query": query,
         "active": ACTIVE_VERSION_STATUS,
         "ready": sorted(READY_PROCESSING_STATUSES),
-        "limit": limit,
+        "pool": max(limit * 15, 200),
         **params,
     }).all()
-    return [(row.chunk_id, float(row.score)) for row in rows]
+    if not rows:
+        return []
+    weights = _idf(db, {w for row in rows for w in (row.matched or [])})
+    scored = [(row.chunk_id, sum(weights.get(w, 0.0) for w in (row.matched or [])) + float(row.density))
+              for row in rows]
+    scored.sort(key=lambda item: (-item[1], str(item[0])))
+    return scored[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -379,12 +461,37 @@ class LegalSearchService:
             if "vector" in response.degraded:
                 raise RuntimeError("Both retrieval channels failed.") from exc
 
+        # Act-aware search: when the question names an Act ("under the
+        # Bharatiya Nyaya Sanhita", "NI Act"), search inside that Act too and
+        # fuse those rankings in, so its provisions rank first while relevant
+        # text from other Acts can still appear.
+        scoped_vector: list[tuple[UUID, float]] = []
+        scoped_keyword: list[tuple[UUID, float]] = []
+        named = mentioned_source_ids(db, query)
+        scope = None
+        if named:
+            scope = replace(filters or MetadataFilters(), source_ids=frozenset(named))
+            topic = strip_act_names(query)  # the Act's name is on every page of it
+            if "vector" not in response.degraded:
+                try:
+                    scoped_vector = self._vector_candidates(topic, access, scope, limit)
+                except (ExtractionError, ValueError) as exc:
+                    logger.warning("Act-scoped vector search failed: %s", exc)
+            try:
+                scoped_keyword = keyword_candidates(db, topic, access, scope, limit)
+            except Exception:
+                logger.exception("Act-scoped keyword search failed")
+                db.rollback()
+
         response.vector_candidates, response.keyword_candidates = len(vector), len(keyword)
-        rows = _hydrate(db, list({cid for cid, _ in vector} | {cid for cid, _ in keyword}))
+        rows = _hydrate(db, list({cid for cid, _ in vector + keyword + scoped_vector + scoped_keyword}))
 
         channels = []
         for hits in (_to_hits(rows, vector, "vector"), _to_hits(rows, keyword, "keyword")):
             channels.append(filter_search_hits(hits, access=access, filters=filters))
+        for hits in (_to_hits(rows, scoped_vector, "vector"), _to_hits(rows, scoped_keyword, "keyword")):
+            if hits:
+                channels.append(filter_search_hits(hits, access=access, filters=scope))
 
         fused = deduplicate_chunks(reciprocal_rank_fusion(channels, k=self.rrf_k))
         results = deduplicate_by_content(fused)[:top_k]
