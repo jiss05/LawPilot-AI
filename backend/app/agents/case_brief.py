@@ -159,6 +159,26 @@ def _flagged_issues(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _search_query(case: dict[str, Any], facts, parties, limit: int = 1200) -> str:
+    """Search on the court's question plus the parties' arguments and the facts.
+
+    The question alone ("what issues arise on set-off for repair costs?")
+    rarely names the Act or the legal words the provisions use; the arguments
+    usually do ("under Section 73 of the Indian Contract Act"), which also lets
+    the Act-aware search narrow to that Act.
+    """
+    parts = [case.get("question") or case.get("case_title") or ""]
+    parts += [a["text"] for p in parties for a in p["arguments"]]
+    parts += [f["text"] for f in facts if f["disputed"]]
+    parts += [f["text"] for f in facts if not f["disputed"]]
+    query = ""
+    for part in parts:
+        part = " ".join(str(part).split())
+        if part and len(query) + len(part) + 1 <= limit:
+            query = f"{query} {part}".strip()
+    return query
+
+
 def _build_messages(case: dict[str, Any], facts, parties, sources) -> list[ChatMessage]:
     fact_lines = "\n".join(
         f"{f['id']} ({f['date'] or 'undated'}; source: {f['source_ref']}"
@@ -178,7 +198,12 @@ def _build_messages(case: dict[str, Any], facts, parties, sources) -> list[ChatM
         "the parties' positions in turn, and the applicable law from the SOURCES, "
         "citing sources as [n] and facts by their ids.\n"
         "Use only the fact ids listed. Do not decide any issue, assess which "
-        "party is stronger, or recommend or predict an outcome."
+        "party is stronger, or recommend or predict an outcome.\n"
+        "State what a provision says only if that provision's text is in the "
+        "SOURCES, and cite it. A provision that a party relies on but that is not "
+        "in the SOURCES is reported only as that party's argument (for example "
+        "'the respondent relies on Section 73'), with no description of its "
+        "content. Never cite a SOURCE for a provision it does not contain."
     )
     user = (
         f"CASE: {case['case_title']}"
@@ -221,7 +246,7 @@ def build_case_brief(
     *,
     gateway: ModelGateway,
     retriever: Callable[[str, dict], list[dict[str, Any]]] | None = None,
-    top_k: int = 5,
+    top_k: int = 8,
 ) -> CaseBrief:
     facts = _facts(case["facts"])
     chronology, undated = _chronology(facts)
@@ -232,9 +257,7 @@ def build_case_brief(
     # ---- legal sources ------------------------------------------------- #
     sources: list[dict[str, Any]] = []
     if retriever is not None:
-        query = case.get("question") or (
-            case["case_title"] + ". " + " ".join(f["text"] for f in facts if f["disputed"])[:600]
-        )
+        query = _search_query(case, facts, parties)
         try:
             sources = list(retriever(query, {}))[:top_k]
         except Exception as exc:

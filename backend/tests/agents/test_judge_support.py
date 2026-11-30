@@ -238,3 +238,15 @@ def test_two_parties_required(client):
     app.dependency_overrides[get_current_user] = lambda: make_user("JUDGE")
     bad = {**CASE, "parties": CASE["parties"][:1]}
     assert client.post("/api/v1/judge-support/case-brief", json=bad).status_code == 422
+
+def test_brief_search_uses_question_arguments_and_facts():
+    """The court's question alone rarely names the Act; the arguments do."""
+    seen = []
+    case = dict(CASE, question="What issues arise on the notice?")
+    build_case_brief(case, gateway=gateway([model_reply()]),
+                     retriever=lambda q, s: seen.append(q) or SOURCES)
+    query = seen[0]
+    assert query.startswith("What issues arise on the notice?")
+    assert "Section 138" in query                       # from an argument
+    assert "returned unpaid for insufficient funds" in query  # from a fact
+    assert len(query) <= 1200
