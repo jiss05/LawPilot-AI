@@ -129,6 +129,7 @@ class LegalOrchestrator:
         history: list[dict[str, str]] | None = None,
         request_id: str | None = None,
         retriever: Retriever | None = None,
+        search_query: str | None = None,
     ) -> OrchestratorState:
         initial: OrchestratorState = {
             "request_id": request_id or str(uuid.uuid4()),
@@ -147,6 +148,11 @@ class LegalOrchestrator:
             "verification": {},
             "conflicts": [],
         }
+        if search_query and search_query.strip():
+            # Callers that wrap the user's text in long instructions (drafting)
+            # pass the text to search on separately, so instruction words such
+            # as "citations" or "court orders" do not steer retrieval.
+            initial["search_query"] = search_query.strip()
         config = {"configurable": {"retriever": retriever or self.retriever}}
         try:
             final = self.graph.invoke(initial, config=config)

@@ -305,3 +305,18 @@ def test_model_fullwidth_citations_are_not_mistaken_for_uncited():
     gw = gateway(["Relevant provisions and principles apply here【1】."])
     state = orchestrator(gw, retriever=sample_sources).run(message="Can my landlord evict me?", roles=["CLIENT"])
     assert "[1]" in state["answer"] and "No answer available" not in state["answer"]
+
+def test_explicit_search_query_is_used_for_retrieval():
+    """Drafting wraps the facts in instructions; only the facts are searched."""
+    seen = []
+
+    def retriever(query, state):
+        seen.append(query)
+        return sample_sources(query, state)
+
+    orchestrator(retriever=retriever).run(
+        message="Prepare a legal notice. Instructions: do not invent citations, dates or court orders.",
+        roles=["LAWYER"], requested_agent="lawyer",
+        search_query="Legal Notice cheque returned unpaid funds insufficient",
+    )
+    assert seen == ["Legal Notice cheque returned unpaid funds insufficient"]

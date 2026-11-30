@@ -260,14 +260,21 @@ Instructions:
 2. Do not invent statutes, case law, legal provisions, citations, facts,
    dates, parties, or court orders.
 3. Do not present unsupported legal claims as established facts.
-4. Use clear placeholders such as [INSERT DATE] or [VERIFY FACT]
-   wherever required information is missing.
-5. Structure the document professionally with suitable headings.
-6. Clearly identify the output as a draft requiring lawyer verification.
-7. Include source citations for supported legal authorities.
-8. If the available evidence is insufficient, explain this rather
-   than inventing legal authorities.
+4. Use the names, amounts, dates, banks and places exactly as given in the
+   case facts and matter details. Use placeholders such as [INSERT ADDRESS]
+   or [VERIFY FACT] only for information that is not supplied.
+5. Mention a court or matter reference only as given in the matter details,
+   and only where it fits the document (a notice is not yet a court case).
+6. Put words in quotation marks only when they are copied exactly from a
+   SOURCE. Otherwise state the rule in your own words without quotes.
+7. Every time limit, amount and penalty must come from a SOURCE and be cited.
+   If no SOURCE states it, write [VERIFY: <what to check>] instead.
+8. Structure the document professionally with suitable headings.
+9. Clearly identify the output as a draft requiring lawyer verification.
+10. If the available evidence is insufficient, explain this rather
+    than inventing legal authorities.
 """
+    search_query = f"{body.document_type} {body.title}\n{body.case_facts}"
 
     request_id = request_id_of(request)
 
@@ -278,6 +285,7 @@ Instructions:
         requested_agent="lawyer",
         request_id=request_id,
         retriever=_make_retriever(db, current_user),
+        search_query=search_query,
     )
 
     if state.get("status") != STATUS_COMPLETED:
