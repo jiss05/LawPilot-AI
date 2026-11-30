@@ -149,7 +149,18 @@ def _party_arguments(parties_in: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _issue_text(fact_text: str) -> str:
     text = fact_text.strip().rstrip(".")
-    return f"Whether it is established that {text[0].lower() + text[1:] if text else text}"
+    first = text.split(" ", 1)[0] if text else ""
+    if first in _LEADING_WORDS:
+        # "The accused …" -> "that the accused …"; names ("Gulf Star LLC …") keep their capital.
+        text = text[0].lower() + text[1:]
+    return f"Whether it is established that {text}"
+
+
+_LEADING_WORDS = frozenset({
+    "The", "A", "An", "This", "That", "These", "Those", "His", "Her", "Their",
+    "Its", "Our", "My", "Both", "Each", "Every", "No", "Some", "All", "Neither",
+    "Either", "On", "In", "At", "After", "Before", "During", "There", "It",
+})
 
 
 def _flagged_issues(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -320,7 +331,11 @@ def build_case_brief(
 
     # ---- citations, conflicts, reliability ------------------------------ #
     citations = citations_for(sources)
-    report = verify_citations(summary, citations, stored_sources_from_retrieved(sources))
+    case_material = [f["text"] for f in facts] + [
+        a["text"] for p in parties for a in p["arguments"]
+    ] + [p["party"] for p in parties] + [case.get("case_title") or ""]
+    report = verify_citations(summary, citations, stored_sources_from_retrieved(sources),
+                              case_material=case_material)
     conflicts = detect_conflicts(sources)
     degraded = any(w in warnings for w in ("retrieval_unavailable", "model_unavailable",
                                            "model_timeout", "model_bad_response"))

@@ -239,15 +239,19 @@ def verify_citations(
     text: str,
     citations: list[Mapping[str, Any]],
     stored_sources: Mapping[str, Mapping[str, Any]],
+    case_material: Iterable[str] = (),
 ) -> VerificationReport:
     """
     Verify `citations` used in `text` against `stored_sources`.
 
     `citations` entries carry `ref` (the [n] number) and `chunk_id`;
     `stored_sources` maps chunk_id -> {text, source_title, citation,
-    section_ref, page_number, active}.
+    section_ref, page_number, active}. `case_material` is text the user
+    supplied (facts, arguments); a quotation taken from it (a company name,
+    a witness's words) is not a quotation of law and is not checked.
     """
     text = normalise_citation_marks(text or "")
+    own = [normalise(t) for t in case_material if t]
     refs_in_text = referenced_numbers(text)
     by_ref = {c.get("ref"): c for c in citations if c.get("ref") is not None}
 
@@ -257,7 +261,7 @@ def verify_citations(
     all_texts = [normalise(s.get("text")) for s in stored_sources.values()]
     for quote, refs in _quotes_with_refs(text):
         nq = normalise(quote)
-        if not nq:
+        if not nq or any(nq in t for t in own):
             continue
         backed = [r for r in refs if r in by_ref]
         if backed:

@@ -250,3 +250,29 @@ def test_brief_search_uses_question_arguments_and_facts():
     assert "Section 138" in query                       # from an argument
     assert "returned unpaid for insufficient funds" in query  # from a fact
     assert len(query) <= 1200
+
+def test_quote_from_case_facts_is_not_treated_as_unverified_law():
+    case = dict(CASE, facts=CASE["facts"] + [{
+        "text": 'The accused gave an offer letter from "Gulf Star LLC"', "source_ref": "Exhibit P-6",
+        "date": None, "disputed": False}])
+    summary = 'The accused relied on a letter from "Gulf Star LLC" (F5); Section 138 covers dishonour [1].'
+    brief = build_case_brief(case, gateway=gateway([model_reply(summary=summary)]),
+                             retriever=lambda q, s: SOURCES)
+    assert brief.verification["unattributed_quotes"] == 0
+    assert "citation_verification_failed" not in (brief.notice or "")
+
+
+def test_invented_law_quote_is_still_caught():
+    summary = 'Section 138 says "the drawer shall be hanged at dawn" [1].'
+    brief = build_case_brief(CASE, gateway=gateway([model_reply(summary=summary)]),
+                             retriever=lambda q, s: SOURCES)
+    assert brief.verification["failed_count"] >= 1
+
+
+@pytest.mark.parametrize("fact, expected", [
+    ("The demand notice was received.", "Whether it is established that the demand notice was received"),
+    ("Gulf Star LLC never issued the letter.", "Whether it is established that Gulf Star LLC never issued the letter"),
+])
+def test_disputed_fact_issue_keeps_names_capitalised(fact, expected):
+    from app.agents.case_brief import _issue_text
+    assert _issue_text(fact) == expected
