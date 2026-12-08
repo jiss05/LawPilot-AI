@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Query, HTTPException
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, HTTPException, Request
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session, selectinload, joinedload
 
@@ -9,6 +11,9 @@ from app.models.user_role import UserRole
 from app.models.role import Role
 from app.schemas.user import UserResponse, ChangePasswordRequest
 from app.core.security import hash_password, verify_password
+from app.core.request_id import request_id_of
+from app.services.audit_service import record_audit
+from app.services.user_deletion import UserDeletionError, delete_user_permanently
 
 
 router = APIRouter(
@@ -150,4 +155,43 @@ def admin_list_users(
         "limit": limit,
         "offset": offset,
         "users": results,
+    }
+
+
+@router.delete("/admin/{user_id}")
+def admin_delete_user(
+    user_id: UUID,
+    request: Request,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """Permanently remove a user and their own data (admin only).
+
+    The admin cannot remove their own account or the last administrator.
+    """
+    try:
+        summary = delete_user_permanently(db, target_id=user_id, admin=current_user)
+    except UserDeletionError as error:
+        message = str(error)
+        code = 404 if message == "User not found." else 400
+        raise HTTPException(status_code=code, detail=message) from error
+
+    # Identifiers and counts only - no name or email of the removed person.
+    record_audit(
+        db,
+        actor_user_id=current_user.id,
+        action="user.deleted",
+        target_type="user",
+        target_id=summary.user_id,
+        metadata={"roles": summary.roles, "deleted": summary.deleted,
+                  "reassigned": summary.reassigned},
+        request_id=request_id_of(request),
+    )
+    db.commit()
+
+    return {
+        "message": "User permanently removed.",
+        "user_id": summary.user_id,
+        "deleted": summary.deleted,
+        "reassigned": summary.reassigned,
     }

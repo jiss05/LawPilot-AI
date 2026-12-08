@@ -77,6 +77,7 @@ verified and sources do not conflict), `notice` (why not reliable), `citations[]
 | GET | `/api/v1/users/me` | Return the profile of the currently logged-in user. |
 | POST | `/api/v1/users/me/change-password` | Change the password of the currently authenticated user. |
 | GET | `/api/v1/users/admin/list` | Return users for Admin User Management. |
+| DELETE | `/api/v1/users/admin/{user_id}` | Admin only. Permanently remove a user: account, roles, chats, feedback, matters they own (with their drafts) and memberships. Shared records stay: other people's drafts keep existing, audit events lose the actor's name, uploads/jobs move to the acting admin. Refuses self-removal and the last admin. Recorded as `user.deleted`. |
 
 ### Dashboards
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Users, RefreshCw, Search } from 'lucide-react'
+import { Users, RefreshCw, Search, Trash2, AlertTriangle, LoaderCircle } from 'lucide-react'
 
 import api from '../../services/api'
 import './AdminUsers.css'
@@ -20,6 +20,54 @@ function AdminUsers() {
   const [role, setRole] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+  const [currentUserId, setCurrentUserId] = useState(null)
+
+  // Permanently remove a user
+  const [removeTarget, setRemoveTarget] = useState(null)
+  const [confirmText, setConfirmText] = useState('')
+  const [removing, setRemoving] = useState(false)
+  const [removeError, setRemoveError] = useState('')
+
+  useEffect(() => {
+    api.get('/users/me').then((r) => setCurrentUserId(r.data?.id)).catch(() => {})
+  }, [])
+
+  const openRemove = (user) => {
+    setRemoveTarget(user)
+    setConfirmText('')
+    setRemoveError('')
+    setSuccess('')
+  }
+
+  const closeRemove = () => {
+    if (removing) return
+    setRemoveTarget(null)
+  }
+
+  const confirmRemove = async () => {
+    if (!removeTarget) return
+    setRemoving(true)
+    setRemoveError('')
+    try {
+      const { data } = await api.delete(`/users/admin/${removeTarget.id}`)
+      const d = data.deleted || {}
+      setUsers((previous) => previous.filter((u) => u.id !== removeTarget.id))
+      setTotal((t) => Math.max(t - 1, 0))
+      setSuccess(
+        `${removeTarget.display_name} (${removeTarget.email}) was permanently removed, ` +
+          `with ${d.conversations || 0} chat(s), ${d.matters || 0} matter(s) and ${d.drafts || 0} draft(s).`
+      )
+      setRemoveTarget(null)
+    } catch (err) {
+      setRemoveError(err.response?.data?.detail || 'Could not remove this user. Please try again.')
+    } finally {
+      setRemoving(false)
+    }
+  }
+
+  const emailMatches =
+    removeTarget && confirmText.trim().toLowerCase() === (removeTarget.email || '').toLowerCase()
 
   const fetchUsers = async () => {
     setLoading(true)
@@ -110,6 +158,8 @@ function AdminUsers() {
         </div>
       )}
 
+      {success && <div className="users-success">{success}</div>}
+
       <div className="users-table-container">
         <table className="users-table">
           <thead>
@@ -120,19 +170,20 @@ function AdminUsers() {
               <th>Email Verification</th>
               <th>Account Status</th>
               <th>Registered</th>
+              <th aria-label="Actions"></th>
             </tr>
           </thead>
 
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan="6" className="users-message">
+                <td colSpan="7" className="users-message">
                   Loading users...
                 </td>
               </tr>
             ) : users.length === 0 ? (
               <tr>
-                <td colSpan="6" className="users-message">
+                <td colSpan="7" className="users-message">
                   No users found.
                 </td>
               </tr>
@@ -200,12 +251,84 @@ function AdminUsers() {
                       ? new Date(user.created_at).toLocaleDateString()
                       : '—'}
                   </td>
+
+                  <td>
+                    {user.id !== currentUserId && (
+                      <button
+                        type="button"
+                        className="user-remove-button"
+                        onClick={() => openRemove(user)}
+                        title="Permanently remove this user"
+                      >
+                        <Trash2 size={15} />
+                        Remove
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
       </div>
+
+      {removeTarget && (
+        <div className="user-remove-backdrop" role="presentation" onClick={closeRemove}>
+          <div
+            className="user-remove-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-remove-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="user-remove-icon">
+              <AlertTriangle size={22} />
+            </div>
+            <h2 id="user-remove-title">Permanently remove {removeTarget.display_name}?</h2>
+            <p>This deletes, and cannot be undone:</p>
+            <ul>
+              <li>the account ({removeTarget.email}) and its role</li>
+              <li>all of their chats and feedback</li>
+              <li>matters they own, with every draft in them (also for colleagues on those matters)</li>
+              <li>their access to other people's matters</li>
+            </ul>
+            <p className="user-remove-note">
+              Records others rely on are kept: drafts in other people's matters stay, and the
+              audit log keeps the actions without their name. The removal is recorded in the audit log.
+            </p>
+
+            <label className="user-remove-label" htmlFor="user-remove-confirm">
+              Type <strong>{removeTarget.email}</strong> to confirm
+            </label>
+            <input
+              id="user-remove-confirm"
+              className="user-remove-input"
+              type="text"
+              autoComplete="off"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              disabled={removing}
+            />
+
+            {removeError && <div className="users-error">{removeError}</div>}
+
+            <div className="user-remove-actions">
+              <button type="button" className="user-remove-cancel" onClick={closeRemove} disabled={removing}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="user-remove-confirm"
+                onClick={confirmRemove}
+                disabled={!emailMatches || removing}
+              >
+                {removing ? <LoaderCircle size={16} className="assistant-spinner" /> : <Trash2 size={16} />}
+                {removing ? 'Removing...' : 'Remove permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

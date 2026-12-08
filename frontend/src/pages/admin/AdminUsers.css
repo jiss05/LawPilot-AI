@@ -326,3 +326,87 @@
     width: 100%;
   }
 }
+
+/* Permanently remove a user */
+.users-success {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid #b7e1c8;
+  border-radius: 8px;
+  background: #effaf3;
+  color: #146c43;
+  font-size: 14px;
+}
+.user-remove-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border: 1px solid #f1b8b3;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #b42318;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.user-remove-button:hover { background: #fff5f4; border-color: #b42318; }
+.user-remove-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.45);
+}
+.user-remove-dialog {
+  width: 100%;
+  max-width: 500px;
+  padding: 24px;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  color: #14243a;
+}
+.user-remove-icon {
+  display: inline-flex;
+  padding: 10px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  background: #fdecec;
+  color: #b42318;
+}
+.user-remove-dialog h2 { margin: 0 0 10px; font-size: 18px; }
+.user-remove-dialog p { margin: 0 0 8px; color: #475467; font-size: 14px; line-height: 1.5; }
+.user-remove-dialog ul { margin: 0 0 12px; padding-left: 20px; color: #14243a; font-size: 14px; line-height: 1.7; }
+.user-remove-note { font-size: 13px !important; }
+.user-remove-label { display: block; margin: 14px 0 6px; font-size: 13px; color: #344054; }
+.user-remove-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #d5dbe3;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.user-remove-input:focus { outline: none; border-color: #b42318; box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.12); }
+.user-remove-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.user-remove-cancel,
+.user-remove-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.user-remove-cancel { border: 1px solid #d5dbe3; background: #ffffff; color: #14243a; }
+.user-remove-confirm { border: 1px solid #b42318; background: #b42318; color: #ffffff; }
+.user-remove-confirm:hover:not(:disabled) { background: #912018; }
+.user-remove-cancel:disabled,
+.user-remove-confirm:disabled { opacity: 0.55; cursor: not-allowed; }
