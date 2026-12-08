@@ -24,10 +24,14 @@ def register_user(db: Session, user_data: UserRegister) -> User:
         select(User).where(User.email == email)
     )
 
-    if existing_user:
+    if existing_user and existing_user.email_verified:
         raise ValueError(
             "An account with this email already exists."
         )
+    # An unverified account is one whose email was never confirmed (for
+    # example the verification email failed to send, or the first attempt
+    # timed out). Nobody has proved they own it, so registering again
+    # replaces its details and a fresh code is sent.
 
     if professional_id:
         existing_professional = db.scalar(
@@ -36,7 +40,9 @@ def register_user(db: Session, user_data: UserRegister) -> User:
             )
         )
 
-        if existing_professional:
+        if existing_professional and (
+            existing_user is None or existing_professional.id != existing_user.id
+        ):
             raise ValueError(
                 "This professional ID is already registered."
             )
@@ -50,6 +56,30 @@ def register_user(db: Session, user_data: UserRegister) -> User:
             f"{requested_role} role was not found. "
             "Database migration and role seeding are required."
         )
+
+    if existing_user is not None:
+        try:
+            existing_user.display_name = user_data.display_name
+            existing_user.password_hash = hash_password(user_data.password)
+            existing_user.professional_id = professional_id
+            existing_user.is_active = False
+            for link in db.scalars(
+                select(UserRole).where(UserRole.user_id == existing_user.id)
+            ).all():
+                db.delete(link)
+            db.flush()
+            db.add(UserRole(user_id=existing_user.id, role_id=role.id))
+            db.commit()
+            db.refresh(existing_user)
+            return existing_user
+        except IntegrityError as error:
+            db.rollback()
+            raise ValueError(
+                "An account with this email or professional ID already exists."
+            ) from error
+        except Exception:
+            db.rollback()
+            raise
 
     user = User(
         email=email,
