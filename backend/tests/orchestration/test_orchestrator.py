@@ -320,3 +320,66 @@ def test_explicit_search_query_is_used_for_retrieval():
         search_query="Legal Notice cheque returned unpaid funds insufficient",
     )
     assert seen == ["Legal Notice cheque returned unpaid funds insufficient"]
+
+
+def _hit(cid):
+    return {"chunk_id": cid, "text": f"text {cid}", "source_title": "Act", "citation": cid, "url": None}
+
+
+def _rewrite_responder(request, model):
+    if request.purpose == "query_rewrite":
+        return "cheating, deceiving, dishonestly inducing delivery of property"
+    return "Cheating is defined in the source [1]."
+
+
+def test_question_without_act_is_also_searched_in_legal_terms():
+    seen = []
+
+    def retriever(query, state):
+        seen.append(query)
+        return [_hit("plain")] if len(seen) == 1 else [_hit("s318"), _hit("plain")]
+
+    state = orchestrator(gateway(responder=_rewrite_responder), retriever=retriever, query_rewrite=True).run(
+        message="A man took money from my client promising a job abroad and disappeared. What offence is this?",
+        roles=["LAWYER"], requested_agent="lawyer")
+    assert seen[1] == "cheating, deceiving, dishonestly inducing delivery of property"
+    ids = [s["chunk_id"] for s in state["sources"]]
+    assert ids[0] == "plain" and "s318" in ids      # found by both lists ranks first; new hit kept
+    assert any(t.startswith("retrieve:rewrite") for t in state["trace"])
+
+
+def test_no_rewrite_when_an_act_is_named():
+    calls = []
+
+    def responder(request, model):
+        calls.append(request.purpose)
+        return "Section 318 covers cheating [1]."
+
+    seen = []
+    orchestrator(gateway(responder=responder), retriever=lambda q, s: seen.append(q) or [_hit("x")],
+                 query_rewrite=True).run(
+        message="What does Section 318 of the Bharatiya Nyaya Sanhita say about cheating?",
+        roles=["LAWYER"], requested_agent="lawyer")
+    assert "query_rewrite" not in calls and len(seen) == 1
+
+
+def test_rewrite_failure_falls_back_to_the_original_search():
+    def responder(request, model):
+        if request.purpose == "query_rewrite":
+            raise ModelUnavailableError("down")
+        return "Answer from the source [1]."
+
+    seen = []
+    state = orchestrator(gateway(responder=responder), retriever=lambda q, s: seen.append(q) or [_hit("x")],
+                         query_rewrite=True).run(
+        message="Someone took money with a fake job offer, what offence is it?",
+        roles=["LAWYER"], requested_agent="lawyer")
+    assert len(seen) == 1 and [s["chunk_id"] for s in state["sources"]] == ["x"]
+
+
+def test_rewrite_is_off_by_default():
+    seen = []
+    orchestrator(retriever=lambda q, s: seen.append(q) or [_hit("x")]).run(
+        message="Someone took money with a fake job offer, what offence is it?",
+        roles=["LAWYER"], requested_agent="lawyer")
+    assert len(seen) == 1

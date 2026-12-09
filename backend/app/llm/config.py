@@ -77,6 +77,11 @@ class ModelSettings(BaseSettings):
     # the thinking uses the max_tokens budget. Effort: low | medium | high
     # (empty = don't send). The budget is added on top of each request's limit
     # so short calls like the classifier still get a visible answer.
+    # Before searching, ask the model to restate a question that names no Act
+    # in the legal terms statutes use ("took money with a fake job offer" ->
+    # "cheating, deceiving, dishonestly inducing delivery of property").
+    # One short extra call per such question; LLM_QUERY_REWRITE=false turns it off.
+    query_rewrite: bool = True
     reasoning_effort: str = ""
     reasoning_token_budget: int = 0
 

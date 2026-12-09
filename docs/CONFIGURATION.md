@@ -76,6 +76,10 @@ LLM_REASONING_TOKEN_BUDGET=1024
 
 otherwise short calls (the classifier allows 60 tokens) come back empty and long answers get cut off before their citations.
 
+### Search help for questions that name no Act (`LLM_QUERY_REWRITE`, default `true`)
+
+When a chat question or draft names no Act ("a man took money promising a job abroad, what offence is it?"), the model first restates it in statute terms ("cheating, deceiving, dishonestly inducing delivery of property, Bharatiya Nyaya Sanhita"). The search runs with both the original and the restated words, and the two result lists are merged (RRF). The restatement is used for search only; the agent still answers the user's own question, from the sources found. It costs one short model call per such question; questions that name an Act skip it. If the model call fails, the search simply uses the original question. Set `LLM_QUERY_REWRITE=false` to turn it off.
+
 ### Using Grok (xAI) with Ollama as backup
 
 ```

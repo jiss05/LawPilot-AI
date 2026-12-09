@@ -33,7 +33,8 @@ from langgraph.graph import END, START, StateGraph
 from app.agents.base import AgentContext, AgentResult
 from app.agents.registry import AgentRegistry, build_default_registry
 from app.llm.gateway import ModelGateway, get_model_gateway
-from app.llm.types import ModelError
+from app.llm.types import ChatMessage, GenerationRequest, ModelError
+from app.rag.act_scope import strip_act_names
 from app.orchestration import permissions
 from app.orchestration.classifier import _NON_LEGAL, RequestClassifier, classify_by_rules
 from app.safety.responses import (
@@ -107,12 +108,14 @@ class LegalOrchestrator:
         retriever: Retriever | None = None,
         classifier: RequestClassifier | None = None,
         retrieval_top_k: int = 8,
+        query_rewrite: bool = False,
     ) -> None:
         self.gateway = gateway or get_model_gateway()
         self.registry = registry or build_default_registry()
         self.retriever = retriever
         self.classifier = classifier or RequestClassifier(self.gateway)
         self.retrieval_top_k = retrieval_top_k
+        self.query_rewrite = query_rewrite
         self.graph = self._build()
 
     # ------------------------------------------------------------------ #
@@ -256,12 +259,51 @@ class LegalOrchestrator:
         retriever = (config or {}).get("configurable", {}).get("retriever")
         if retriever is None:
             return {"sources": [], "trace": ["retrieve:skipped"]}
+        query = state.get("search_query") or state["message"]
         try:
-            sources = retriever(state.get("search_query") or state["message"], state)[: self.retrieval_top_k]
+            sources = list(retriever(query, state))
         except Exception as exc:  # answer without sources rather than failing
             logger.warning("Retrieval failed request_id=%s: %s", state.get("request_id"), type(exc).__name__)
             return {"sources": [], "warnings": ["retrieval_unavailable"], "trace": ["retrieve:failed"]}
-        return {"sources": sources, "trace": [f"retrieve:{len(sources)}"]}
+        trace = [f"retrieve:{len(sources)}"]
+        terms = self._legal_search_terms(query) if self.query_rewrite else None
+        if terms:
+            try:
+                extra = list(retriever(terms, state))
+            except Exception as exc:
+                logger.warning("Rewritten-query retrieval failed request_id=%s: %s",
+                               state.get("request_id"), type(exc).__name__)
+                extra = []
+            if extra:
+                sources = _fuse_ranked([sources, extra])
+                trace.append(f"retrieve:rewrite:{len(extra)}")
+        return {"sources": sources[: self.retrieval_top_k], "trace": trace}
+
+    def _legal_search_terms(self, question: str) -> str | None:
+        """Restate a question that names no Act in statute language, for search only.
+
+        The rewrite never reaches the answer: the agent still answers the user's
+        own words from the sources found. On any model problem the search simply
+        runs with the original question.
+        """
+        question = (question or "").strip()
+        if not question or strip_act_names(question) != question:
+            return None  # an Act is named: the Act-aware search already handles it
+        try:
+            result = self.gateway.generate(GenerationRequest(
+                messages=[ChatMessage("system", _REWRITE_PROMPT), ChatMessage("user", question[:1500])],
+                prompt_version="query_rewrite.v1",
+                purpose="query_rewrite",
+                temperature=0.0,
+                max_output_tokens=80,
+            ))
+        except ModelError as exc:
+            logger.info("Query rewrite skipped: %s", getattr(exc, "code", type(exc).__name__))
+            return None
+        terms = " ".join((result.text or "").replace('"', " ").split())[:300]
+        if not terms or "NO_ANSWER" in terms.upper():
+            return None
+        return terms
 
     def _run_agent(self, state: OrchestratorState) -> dict:
         name = state["target_agent"]
@@ -509,6 +551,29 @@ def _previous_user_message(history: list[dict[str, str]]) -> str:
 
 def _failed(state: OrchestratorState) -> bool:
     return any(e.get("code") == "internal_error" for e in state.get("errors", []))
+
+
+_REWRITE_PROMPT = (
+    "You help search a database of Indian statutes. Rewrite the user's legal "
+    "question as a short list of the legal terms a statute would use for it: "
+    "names of offences, rights, remedies and legal concepts, and the Act's name "
+    "if you are sure of it (for example: 'cheating, deceiving a person, "
+    "dishonestly inducing delivery of property, Bharatiya Nyaya Sanhita'). "
+    "Write at most 25 words, terms only, separated by commas. Do not answer the "
+    "question, do not give section numbers, do not add explanations."
+)
+
+
+def _fuse_ranked(lists: list[list[dict]], k: int = 60) -> list[dict]:
+    """Merge ranked source lists by Reciprocal Rank Fusion, keyed on chunk_id."""
+    scores: dict[str, float] = {}
+    first: dict[str, dict] = {}
+    for hits in lists:
+        for rank, hit in enumerate(hits, 1):
+            key = str(hit.get("chunk_id") or id(hit))
+            scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank)
+            first.setdefault(key, hit)
+    return [first[key] for key in sorted(scores, key=lambda key: -scores[key])]
 
 
 def _next_or_fail(next_node: str):

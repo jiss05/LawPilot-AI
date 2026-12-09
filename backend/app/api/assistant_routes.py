@@ -29,6 +29,7 @@ from app.models.matter import Matter
 from app.models.matter_member import MatterMember
 from app.models.message import Message
 from app.models.user import User
+from app.llm.gateway import get_model_gateway
 from app.orchestration import permissions
 from app.orchestration.graph import LegalOrchestrator
 from app.orchestration.state import STATUS_FORBIDDEN
@@ -55,7 +56,10 @@ _orchestrator: LegalOrchestrator | None = None
 def get_orchestrator() -> LegalOrchestrator:
     global _orchestrator
     if _orchestrator is None:
-        _orchestrator = LegalOrchestrator()
+        gateway = get_model_gateway()
+        _orchestrator = LegalOrchestrator(
+            gateway=gateway, query_rewrite=gateway.settings.query_rewrite,
+        )
     return _orchestrator
 
 
