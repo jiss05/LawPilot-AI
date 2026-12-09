@@ -127,6 +127,21 @@ function LawyerDrafts() {
     }
   }, [matterId])
 
+  // Switching matter closes a draft that belongs to another matter, so the
+  // editor never shows one matter's draft under another matter's name.
+  function selectMatter(id) {
+    setMatterId(id)
+    if (draft && draft.matter_id !== id) {
+      setDraft(null)
+      setTitle('')
+      setContent('')
+      setVersions(null)
+      setNotes('')
+      setError('')
+      setInfo('')
+    }
+  }
+
   function showDraft(next) {
     setDraft(next)
     setTitle(next.title)
@@ -144,7 +159,9 @@ function LawyerDrafts() {
   }
 
   const openDraft = run('open', async (id) => {
-    showDraft(await getDraft(id))
+    const opened = await getDraft(id)
+    if (opened.matter_id && opened.matter_id !== matterId) setMatterId(opened.matter_id)
+    showDraft(opened)
   })
 
   const onCreateMatter = run('matter', async (event) => {
@@ -155,7 +172,7 @@ function LawyerDrafts() {
       matter_reference: newMatter.matter_reference || null,
     })
     setMatters((list) => [created, ...list])
-    setMatterId(created.id)
+    selectMatter(created.id)
     setNewMatter({ title: '', court: '', matter_reference: '' })
     setShowNewMatter(false)
     setInfo('Matter created.')
@@ -249,7 +266,7 @@ function LawyerDrafts() {
               <>
                 {matters.length > 0 ? (
                   <div className="ws-field">
-                    <select value={matterId} onChange={(e) => setMatterId(e.target.value)}>
+                    <select value={matterId} onChange={(e) => selectMatter(e.target.value)}>
                       {matters.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.title}
